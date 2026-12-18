@@ -3,17 +3,18 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Building2, CreditCard, ShieldCheck, User as UserIcon, Briefcase } from "lucide-react";
+import { Home, Building2, ClipboardList, ShieldCheck, User as UserIcon, Briefcase } from "lucide-react";
 import type { SessionPayload } from "@/lib/auth";
 
 interface MobileBottomNavProps {
   locale: string;
-  user: SessionPayload | null;
+  user: Pick<SessionPayload, "role"> | null;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ locale, user }) => {
   const pathname = usePathname();
   const isAr = locale === "ar";
+  const isProvider = user?.role === "PROVIDER";
 
   const tabs = [
     {
@@ -35,10 +36,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ locale, user }
       isActive: pathname?.startsWith(`/${locale}/companies`),
     },
     {
-      href: `/${locale}/portal`,
-      label: isAr ? "كارتي" : "My Card",
-      icon: CreditCard,
-      isActive: pathname?.startsWith(`/${locale}/portal`),
+      href: `/${locale}/${isProvider ? "provider" : "portal"}`,
+      label: isProvider ? (isAr ? "إدراجي" : "My Listing") : (isAr ? "سجلي" : "My Records"),
+      icon: isProvider ? Building2 : ClipboardList,
+      isActive: pathname?.startsWith(`/${locale}/${isProvider ? "provider" : "portal"}`),
     },
   ];
 
@@ -49,7 +50,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ locale, user }
       icon: ShieldCheck,
       isActive: pathname?.startsWith(`/${locale}/admin`),
     });
-  } else {
+  } else if (!isProvider) {
     tabs.push({
       href: user ? `/${locale}/portal` : `/${locale}/login`,
       label: user ? (isAr ? "حسابي" : "Account") : (isAr ? "دخول" : "Sign In"),

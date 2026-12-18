@@ -3,8 +3,7 @@ import "./globals.css";
 
 export const metadata = {
   title: "Family Health | صحة الأسرة — رعاية شاملة لكل جيل",
-  description:
-    "شبكة الخصومات الطبية المعتمدة في مصر - خصومات حقيقية من أول استخدام بدون موافقات أو حد أقصى مع حجز مباشر عبر واتساب.",
+  description: "دليلك الشامل للخدمات الطبية | Medical directory and patient records",
   manifest: "/manifest.json",
 };
 

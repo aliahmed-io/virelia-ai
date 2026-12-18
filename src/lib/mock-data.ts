@@ -65,7 +65,7 @@ export interface UserItem {
   fullNameAr: string;
   fullNameEn: string;
   phone: string;
-  role: "ADMIN" | "PATIENT";
+  role: import("./account-role").AccountRole;
   membershipNo: string;
   isActive: boolean;
   isDeceased?: boolean;
@@ -104,6 +104,7 @@ export const INITIAL_CATEGORIES: CategoryItem[] = [
   { id: "cat-5", slug: "dental", nameAr: "أسنان", nameEn: "Dental", iconName: "Smile", sortOrder: 5 },
   { id: "cat-6", slug: "ophthalmology", nameAr: "عيون", nameEn: "Ophthalmology", iconName: "Eye", sortOrder: 6 },
   { id: "cat-7", slug: "physiotherapy", nameAr: "علاج طبيعي", nameEn: "Physical Therapy", iconName: "Activity", sortOrder: 7 },
+    { id: "cat-8", slug: "nursing", nameAr: "الخدمات التمريضية", nameEn: "Nursing services", iconName: "HeartPulse", sortOrder: 8 },
 ];
 
 export const INITIAL_DOCTOR_SUB_SPECIALTIES: CategoryItem[] = [
@@ -506,7 +507,7 @@ export const INITIAL_USERS: UserItem[] = [
   },
 ];
 
-export type CompanyType = "MEDICAL_EQUIPMENT" | "PHARMACEUTICAL" | "CHEMICAL_LAB_SUPPLY";
+export type CompanyType = "MEDICAL_EQUIPMENT" | "PHARMACEUTICAL" | "CHEMICAL_LAB_SUPPLY" | "CHEMOTHERAPY_SUPPLY";
 
 export interface InstallmentPlanItem {
   months: number;

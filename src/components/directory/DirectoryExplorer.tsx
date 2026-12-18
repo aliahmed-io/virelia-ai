@@ -4,15 +4,13 @@ import React, { useState, useMemo } from "react";
 import { Search, MapPin, SlidersHorizontal, RotateCcw } from "lucide-react";
 import { CategoryFilterBar } from "./CategoryFilterBar";
 import { ProviderCard } from "./ProviderCard";
-import { WhatsAppBookingModal } from "../booking/WhatsAppBookingModal";
-import type { ProviderItem, CategoryItem, UserItem } from "@/lib/mock-data";
+import type { ProviderItem, CategoryItem } from "@/lib/mock-data";
 
 interface DirectoryExplorerProps {
   providers: ProviderItem[];
   topCategories: CategoryItem[];
   doctorSubSpecialties: CategoryItem[];
   locale: string;
-  currentUser: UserItem | null;
   initialSearch?: string;
   initialCategory?: string;
 }
@@ -22,17 +20,15 @@ export const DirectoryExplorer: React.FC<DirectoryExplorerProps> = ({
   topCategories,
   doctorSubSpecialties,
   locale,
-  currentUser,
   initialSearch = "",
   initialCategory = "",
 }) => {
   const isAr = locale === "ar";
 
   const [searchQuery, setSearchQuery] = useState(initialSearch);
-  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
-  const [selectedSubSpecialty, setSelectedSubSpecialty] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState(doctorSubSpecialties.some((category) => category.slug === initialCategory) ? "doctors" : initialCategory);
+  const [selectedSubSpecialty, setSelectedSubSpecialty] = useState(doctorSubSpecialties.find((category) => category.slug === initialCategory)?.slug ?? "");
   const [selectedCity, setSelectedCity] = useState("");
-  const [bookingProvider, setBookingProvider] = useState<ProviderItem | null>(null);
 
   // Extract unique cities
   const cities = useMemo(() => {
@@ -192,8 +188,8 @@ export const DirectoryExplorer: React.FC<DirectoryExplorerProps> = ({
           </h2>
           <p className="text-xs font-medium text-slate-500">
             {isAr
-              ? `عرض ${filteredProviders.length} منشأة طبية مؤهلة للخصم المباشر`
-              : `Showing ${filteredProviders.length} facilities offering instant discount`}
+              ? `عدد النتائج: ${filteredProviders.length}`
+              : `${filteredProviders.length} results`}
           </p>
         </div>
       </div>
@@ -206,7 +202,6 @@ export const DirectoryExplorer: React.FC<DirectoryExplorerProps> = ({
               key={prov.id}
               provider={prov}
               locale={locale}
-              onBookWhatsApp={(p) => setBookingProvider(p)}
             />
           ))}
         </div>
@@ -217,32 +212,28 @@ export const DirectoryExplorer: React.FC<DirectoryExplorerProps> = ({
             <SlidersHorizontal className="h-6 w-6" />
           </div>
           <h3 className="mt-4 text-base font-bold text-slate-800">
-            {isAr ? "لا توجد نتائج تطابق بحثك الحالي" : "No providers found matching your criteria"}
+            {providers.length === 0
+              ? (isAr ? "لم يُنشر مقدمو خدمات بعد" : "No providers are listed yet")
+              : (isAr ? "لا توجد نتائج تطابق بحثك الحالي" : "No providers found matching your criteria")}
           </h3>
           <p className="mt-1 text-xs text-slate-500">
-            {isAr
+            {providers.length === 0
+              ? (isAr ? "تواصل مع الدعم للاستفسار عن توفر الخدمات." : "Contact support to ask about service availability.")
+              : isAr
               ? "جرب إزالة بعض الفلاتر أو البحث باسم تخصص آخر أو مدينة أخرى."
               : "Try clearing some filters or searching for another specialty or city."}
           </p>
-          <button
+          {providers.length > 0 && <button
             type="button"
             onClick={handleResetFilters}
             className="mt-5 inline-flex items-center gap-2 rounded-xl bg-brand-teal-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-brand-teal-700"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>{isAr ? "إظهار كافة المنشآت الطبية" : "Show All Medical Facilities"}</span>
-          </button>
+          </button>}
         </div>
       )}
 
-      {/* WhatsApp Booking Modal */}
-      <WhatsAppBookingModal
-        isOpen={Boolean(bookingProvider)}
-        onClose={() => setBookingProvider(null)}
-        provider={bookingProvider}
-        locale={locale}
-        currentUser={currentUser}
-      />
     </div>
   );
 };

@@ -2,6 +2,8 @@
 
 import React, { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { normalizeNationalId } from "@/lib/national-id";
 import {
   Building2,
   Users,
@@ -42,18 +44,19 @@ import type {
   ProviderItem,
   CategoryItem,
   UserItem,
-  BookingLogItem,
-  ServiceItem,
   MedicalCompanyItem,
   CompanyType,
 } from "@/lib/mock-data";
+
+function openModal(dialog: HTMLDialogElement | null) {
+  if (dialog && !dialog.open) dialog.showModal();
+}
 
 interface AdminDashboardProps {
   providers: ProviderItem[];
   topCategories: CategoryItem[];
   doctorSubSpecialties: CategoryItem[];
   users: UserItem[];
-  bookings: BookingLogItem[];
   companies?: MedicalCompanyItem[];
   locale: string;
 }
@@ -63,7 +66,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   topCategories: initialTopCategories,
   doctorSubSpecialties: initialSubSpecialties,
   users: initialUsers,
-  bookings,
   companies: initialCompanies = [],
   locale,
 }) => {
@@ -71,7 +73,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const isAr = locale === "ar";
   const [, startTransition] = useTransition();
 
-  const [activeTab, setActiveTab] = useState<"providers" | "patients" | "categories" | "bookings" | "companies">("providers");
+  const [activeTab, setActiveTab] = useState<"providers" | "patients" | "categories" | "companies">("providers");
 
   // Local synced state
   const [providers, setProviders] = useState<ProviderItem[]>(initialProviders);
@@ -110,6 +112,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [providerSearch, setProviderSearch] = useState("");
   const [isAddProviderOpen, setIsAddProviderOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ProviderItem | null>(null);
+  const [providerFormError, setProviderFormError] = useState<string | null>(null);
+  const [isSubmittingProvider, setIsSubmittingProvider] = useState(false);
+  const [saveNotice, setSaveNotice] = useState("");
 
   // Patient state
   const [patientSearch, setPatientSearch] = useState("");
@@ -123,57 +128,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [categoryFormError, setCategoryFormError] = useState<string | null>(null);
   const [isSubmittingCategory, setIsSubmittingCategory] = useState(false);
 
-  // Dynamic service list in add/edit provider
-  const [servicesList, setServicesList] = useState<ServiceItem[]>([
-    { id: "s1", nameAr: "كشف استشاري", nameEn: "Consultant Exam", originalPrice: 400, discountedPrice: 260 },
-  ]);
-
-  const addServiceRow = () => {
-    setServicesList((prev) => [
-      ...prev,
-      {
-        id: `s-${Date.now()}`,
-        nameAr: "",
-        nameEn: "",
-        originalPrice: 100,
-        discountedPrice: 70,
-      },
-    ]);
-  };
-
-  const removeServiceRow = (idx: number) => {
-    setServicesList((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const updateServiceRow = <K extends keyof ServiceItem>(
-    idx: number,
-    field: K,
-    value: ServiceItem[K]
-  ) => {
-    setServicesList((prev) => {
-      const copy = [...prev];
-      const current = copy[idx];
-      if (current) {
-        copy[idx] = { ...current, [field]: value };
-      }
-      return copy;
-    });
-  };
-
   const openNewProviderModal = () => {
+    setSaveNotice("");
+    setProviderFormError(null);
     setEditingProvider(null);
-    setServicesList([
-      { id: "s1", nameAr: "كشف استشاري", nameEn: "Consultant Exam", originalPrice: 400, discountedPrice: 260 },
-    ]);
     setIsAddProviderOpen(true);
   };
 
   const openEditProviderModal = (provider: ProviderItem) => {
+    setSaveNotice("");
+    setProviderFormError(null);
     setEditingProvider(provider);
-    setServicesList(provider.servicesJson.length > 0 ? provider.servicesJson : [
-      { id: "s1", nameAr: "كشف استشاري", nameEn: "Consultant Exam", originalPrice: 400, discountedPrice: 260 },
-    ]);
     setIsAddProviderOpen(true);
+  };
+
+  const openPatientModal = () => {
+    setSaveNotice("");
+    setPatientFormError(null);
+    setIsAddPatientOpen(true);
+  };
+
+  const handleSaveProvider = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    if (editingProvider) formData.set("id", editingProvider.id);
+    setProviderFormError(null);
+    setIsSubmittingProvider(true);
+    try {
+      const result = await saveProviderAction(locale, null, formData);
+      if (result.error) {
+        setProviderFormError(result.error);
+        return;
+      }
+      setProviderSearch("");
+      setActiveTab("providers");
+      setIsAddProviderOpen(false);
+      setSaveNotice(isAr ? "تم حفظ إدراج الطبيب أو العيادة." : "The provider listing was saved.");
+      startTransition(() => router.refresh());
+    } catch {
+      setProviderFormError(isAr ? "تعذر الاتصال بالخادم. تحقق من الدليل ثم حاول مرة أخرى." : "Could not reach the server. Check the directory before trying again.");
+    } finally {
+      setIsSubmittingProvider(false);
+    }
   };
 
   const handleDeleteProvider = async (id: string) => {
@@ -187,20 +183,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleToggleProvider = async (id: string) => {
-    setProviders((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, isActive: !p.isActive } : p))
-    );
-    await toggleProviderStatusAction(locale, id);
+    const result = await toggleProviderStatusAction(locale, id);
+    if (result.error) {
+      window.alert(isAr ? "تعذر تغيير حالة مقدم الخدمة." : result.error);
+      return;
+    }
     startTransition(() => {
       router.refresh();
     });
   };
 
   const handleToggleUser = async (id: string) => {
-    setUsers((prev) =>
-      prev.map((u) => (u.id === id ? { ...u, isActive: !u.isActive } : u))
-    );
-    await toggleUserStatusAction(locale, id);
+    const result = await toggleUserStatusAction(locale, id);
+    if (result.error) {
+      window.alert(result.error);
+      return;
+    }
     startTransition(() => {
       router.refresh();
     });
@@ -211,15 +209,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setPatientFormError(null);
     setIsSubmittingPatient(true);
     const formData = new FormData(e.currentTarget);
-    const res = await registerPatientAction(locale, null, formData);
-    setIsSubmittingPatient(false);
-    if (res.error) {
-      setPatientFormError(res.error);
-    } else {
+    try {
+      const result = await registerPatientAction(locale, null, formData);
+      if (result.error) {
+        setPatientFormError(result.error);
+        return;
+      }
+      setPatientSearch("");
+      setActiveTab("patients");
       setIsAddPatientOpen(false);
-      startTransition(() => {
-        router.refresh();
-      });
+      setSaveNotice(isAr ? "تم إنشاء حساب المريض. شارك بيانات الدخول معه بطريقة آمنة." : "The patient account was created. Share sign-in details securely with the patient.");
+      startTransition(() => router.refresh());
+    } catch {
+      setPatientFormError(isAr ? "تعذر الاتصال بالخادم. تحقق من حسابات المرضى قبل المحاولة مجددًا." : "Could not reach the server. Check Patient accounts before trying again.");
+    } finally {
+      setIsSubmittingPatient(false);
     }
   };
 
@@ -302,28 +306,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   };
 
-  const exportBookingsToCsv = () => {
-    if (bookings.length === 0) return;
-    const headers = ["ID", "Patient Name", "Phone", "Provider", "National ID", "Timestamp"];
-    const rows = bookings.map((b) => [
-      b.id,
-      `"${b.patientName.replace(/"/g, '""')}"`,
-      `"${b.patientPhone}"`,
-      `"${b.providerNameAr.replace(/"/g, '""')}"`,
-      `"${b.nationalId || ""}"`,
-      `"${b.createdAt}"`,
-    ]);
-    const csvContent =
-      "data:text/csv;charset=utf-8,\uFEFF" +
-      [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `family_health_bookings_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
 
   const filteredProviders = providers.filter((p) => {
     const q = providerSearch.toLowerCase().trim();
@@ -338,11 +320,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const filteredUsers = users.filter((u) => {
     const q = patientSearch.toLowerCase().trim();
     if (!q) return true;
+    const idQuery = normalizeNationalId(q);
     return (
       u.fullNameAr.toLowerCase().includes(q) ||
       u.fullNameEn?.toLowerCase().includes(q) ||
-      u.nationalId.includes(q) ||
-      u.membershipNo.toLowerCase().includes(q)
+      (idQuery.length > 0 && u.nationalId.includes(idQuery))
     );
   });
 
@@ -361,10 +343,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (
       !confirm(
         isAr
-          ? "تأكيد تسجيل/إلغاء حالة وفاة لهذا المريض؟ في حالة التأكيد سيتم إيقاف صلاحية الكارت تلقائياً فوراً لمنع سوء الاستخدام."
-          : "Confirm toggle deceased status for this patient? The membership card will be immediately suspended."
+          ? "تأكيد تحديث حالة الوفاة؟ سيظل دخول الحساب موقوفًا حتى إعادة تفعيله."
+          : "Confirm the change to deceased status? Access stays disabled until the account is reactivated."
       )
     ) {
+      return;
+    }
+
+    const result = await togglePatientDeceasedAction(locale, userId);
+    if (result.error) {
+      alert(result.error);
       return;
     }
 
@@ -374,13 +362,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ? {
               ...u,
               isDeceased: !u.isDeceased,
-              isActive: u.isDeceased ? true : false,
+              isActive: false,
             }
           : u
       )
     );
 
-    await togglePatientDeceasedAction(locale, userId);
     startTransition(() => {
       router.refresh();
     });
@@ -397,8 +384,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    const result = await deletePatientAction(locale, userId);
+    if (result.error) {
+      alert(result.error);
+      return;
+    }
     setUsers((prev) => prev.filter((u) => u.id !== userId));
-    await deletePatientAction(locale, userId);
     startTransition(() => {
       router.refresh();
     });
@@ -452,6 +443,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   return (
     <div className="space-y-8">
+      <div className="flex flex-wrap gap-3">
+        <button type="button" onClick={openNewProviderModal}
+          className="rounded-xl bg-brand-teal-700 px-4 py-3 text-sm font-bold text-white">
+          {isAr ? "إضافة طبيب أو عيادة" : "Add a doctor or clinic"}
+        </button>
+        <button type="button" onClick={openPatientModal}
+          className="rounded-xl border border-brand-teal-700 bg-white px-4 py-3 text-sm font-bold text-brand-teal-800">
+          {isAr ? "إنشاء حساب مريض" : "Create a patient account"}
+        </button>
+      </div>
+      {saveNotice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{saveNotice}</p>}
       {/* Admin Stats Header */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
         <div className="rounded-3xl border border-slate-200 bg-white p-5 text-start shadow-sm">
@@ -474,7 +476,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {users.length}
           </span>
           <span className="text-xs font-bold text-slate-500">
-            {isAr ? "البطاقات والمستفيدون" : "Members & Cards"}
+            {isAr ? "سجلات المرضى" : "Patient records"}
           </span>
         </div>
 
@@ -502,17 +504,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </span>
         </div>
 
-        <div className="rounded-3xl border border-slate-200 bg-white p-5 text-start shadow-sm">
-          <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
-            <MessageSquare className="h-5 w-5" />
-          </div>
-          <span className="mt-3 block text-2xl font-bold text-slate-900 font-mono">
-            {bookings.length}
-          </span>
-          <span className="text-xs font-bold text-slate-500">
-            {isAr ? "حجوزات الواتساب" : "WhatsApp Bookings"}
-          </span>
-        </div>
+
       </div>
 
       {/* Tabs Navigation */}
@@ -553,7 +545,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }`}
         >
           <Users className="h-4 w-4" />
-          <span>{isAr ? "المرضى وبطاقات العائلة" : "Patients & Family Cards"}</span>
+          <span>{isAr ? "سجلات المرضى" : "Patient records"}</span>
         </button>
 
         <button
@@ -569,18 +561,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <span>{isAr ? "الأقسام والتخصصات" : "Categories & Specialties"}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab("bookings")}
-          className={`inline-flex items-center gap-2 border-b-2 px-5 py-4 text-xs sm:text-sm font-bold transition-colors ${
-            activeTab === "bookings"
-              ? "border-brand-teal-600 text-brand-teal-800"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-        >
-          <MessageSquare className="h-4 w-4" />
-          <span>{isAr ? "سجل حجوزات الواتساب" : "WhatsApp Logs"}</span>
-        </button>
       </div>
 
       {/* Tab 1: Providers Management */}
@@ -614,7 +594,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700">
                   <th className="py-4 ps-6 pe-4 text-start">{isAr ? "اسم المنشأة" : "Facility Name"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "القسم / التخصص" : "Category"}</th>
-                  <th className="py-4 px-4 text-start">{isAr ? "نسبة الخصم" : "Discount"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "المدينة" : "City"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "الواتساب" : "WhatsApp"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "الحالة" : "Status"}</th>
@@ -633,11 +612,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <td className="py-4 px-4 text-start">
                       <span className="inline-flex items-center rounded-lg bg-brand-teal-50 px-2.5 py-1 text-brand-teal-800 font-bold border border-brand-teal-100">
                         {isAr ? p.categoryNameAr : p.categoryNameEn}
-                      </span>
-                    </td>
-                    <td className="py-4 px-4 text-start">
-                      <span className="font-bold text-emerald-600 font-mono text-sm">
-                        {p.discountPercent}% OFF
                       </span>
                     </td>
                     <td className="py-4 px-4 text-start text-slate-600">
@@ -667,6 +641,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </td>
                     <td className="py-4 ps-4 pe-6 text-end">
                       <div className="flex items-center justify-end gap-2">
+                        <Link href={`/${locale}/admin/provider-accounts/${p.id}`}
+                          className="whitespace-nowrap rounded-lg px-2 py-2 font-semibold text-brand-teal-800 underline">
+                          {isAr ? "حسابات الدخول" : "Listing logins"}
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openEditProviderModal(p)}
@@ -702,7 +680,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="text"
                 value={patientSearch}
                 onChange={(e) => setPatientSearch(e.target.value)}
-                placeholder={isAr ? "بحث بالاسم، الرقم القومي أو رقم العضوية..." : "Search patient name, national ID or card #..."}
+                placeholder={isAr ? "بحث بالاسم أو الرقم القومي..." : "Search name or National ID..."}
                 className="w-full rounded-2xl border border-slate-200 bg-white ps-11 pe-4 py-3 text-xs font-semibold focus:border-brand-teal-500 focus:outline-none"
               />
               <Search className="absolute start-4 top-3.5 h-4 w-4 text-slate-400" />
@@ -710,10 +688,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setPatientFormError(null);
-                setIsAddPatientOpen(true);
-              }}
+              onClick={openPatientModal}
               className="inline-flex items-center justify-center gap-2 rounded-2xl bg-brand-teal-600 px-5 py-3 text-xs font-bold text-white hover:bg-brand-teal-700 shadow-sm transition-all"
             >
               <UserPlus className="h-4 w-4" />
@@ -725,12 +700,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <table className="w-full text-start border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700">
-                  <th className="py-4 ps-6 pe-4 text-start">{isAr ? "اسم المستفيد الرئيسي" : "Primary Cardholder"}</th>
+                  <th className="py-4 ps-6 pe-4 text-start">{isAr ? "اسم المريض" : "Patient name"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "الرقم القومي" : "National ID"}</th>
-                  <th className="py-4 px-4 text-start">{isAr ? "رقم العضوية" : "Card No"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "الهاتف" : "Phone"}</th>
                   <th className="py-4 px-4 text-start">{isAr ? "التابعون المضافون" : "Dependents"}</th>
-                  <th className="py-4 px-4 text-start">{isAr ? "حالة الكارت" : "Card Status"}</th>
+                  <th className="py-4 px-4 text-start">{isAr ? "حالة الحساب" : "Account status"}</th>
                   <th className="py-4 ps-4 pe-6 text-end">{isAr ? "إجراءات وتحقق" : "Actions & QR"}</th>
                 </tr>
               </thead>
@@ -742,9 +716,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </td>
                     <td className="py-4 px-4 text-start font-mono text-slate-700">
                       {u.nationalId}
-                    </td>
-                    <td className="py-4 px-4 text-start font-mono text-brand-teal-700 font-bold">
-                      {u.membershipNo}
                     </td>
                     <td className="py-4 px-4 text-start font-mono text-slate-600">
                       {u.phone}
@@ -775,7 +746,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
                               : "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
                           }`}
-                          title={isAr ? "انقر لتفعيل / تعطيل العضوية" : "Click to activate/deactivate"}
+                          title={isAr ? "تفعيل أو إيقاف الحساب" : "Click to activate/deactivate"}
                         >
                           {u.isActive ? (
                             <CheckCircle2 className="h-3 w-3 text-emerald-600" />
@@ -803,7 +774,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                               : "border-slate-300 bg-slate-50 text-slate-700 hover:border-rose-300 hover:text-rose-700 hover:bg-rose-50"
                           }`}
-                          title={isAr ? (u.isDeceased ? "إلغاء حالة الوفاة" : "تسجيل حالة وفاة وإيقاف الكارت") : "Toggle deceased status"}
+                          title={isAr ? (u.isDeceased ? "إلغاء حالة الوفاة" : "تسجيل حالة وفاة وإيقاف الدخول") : "Toggle deceased status"}
                         >
                           {u.isDeceased ? (isAr ? "إلغاء وفاة" : "Undo") : (isAr ? "وفاة" : "Deceased")}
                         </button>
@@ -819,6 +790,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeletePatient(u.id)}
+                          disabled={!u.isDeceased}
                           className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition-colors"
                           title={isAr ? "حذف الحساب نهائياً" : "Delete patient"}
                         >
@@ -1009,83 +981,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* Tab 4: WhatsApp Booking Logs */}
-      {activeTab === "bookings" && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-start">
-              <h3 className="text-base font-bold text-slate-900">
-                {isAr ? "سجل إحالات وتحويلات الحجز عبر واتساب" : "WhatsApp Conversion & Referral Logs"}
-              </h3>
-              <p className="text-xs text-slate-500">
-                {isAr ? "تتبع نقرات الحجز المباشرة مع مقدمي الخدمة لضمان جودة التحويلات." : "Audit all direct booking dispatch events."}
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={exportBookingsToCsv}
-              disabled={bookings.length === 0}
-              className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-            >
-              <Download className="h-4 w-4" />
-              <span>{isAr ? "تحميل سجل الحجوزات CSV" : "Export CSV"}</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <table className="w-full text-start border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700">
-                  <th className="py-4 ps-6 pe-4 text-start">{isAr ? "اسم المريض" : "Patient Name"}</th>
-                  <th className="py-4 px-4 text-start">{isAr ? "الهاتف" : "Phone"}</th>
-                  <th className="py-4 px-4 text-start">{isAr ? "المنشأة الطبية المحجوزة" : "Target Facility"}</th>
-                  <th className="py-4 px-4 text-start">{isAr ? "الرقم القومي / العضوية" : "National ID / Card"}</th>
-                  <th className="py-4 ps-4 pe-6 text-end">{isAr ? "توقيت الطلب" : "Timestamp"}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs font-semibold">
-                {bookings.length > 0 ? (
-                  bookings.map((b) => (
-                    <tr key={b.id} className="hover:bg-slate-50/50">
-                      <td className="py-4 ps-6 pe-4 text-start font-bold text-slate-900">
-                        {b.patientName}
-                      </td>
-                      <td className="py-4 px-4 text-start font-mono text-slate-700">
-                        {b.patientPhone}
-                      </td>
-                      <td className="py-4 px-4 text-start">
-                        <span className="inline-flex items-center gap-1 font-bold text-brand-teal-800">
-                          {isAr ? b.providerNameAr : b.providerNameEn}
-                        </span>
-                      </td>
-                      <td className="py-4 px-4 text-start font-mono text-slate-500">
-                        {b.nationalId || (isAr ? "زائر" : "Guest")}
-                      </td>
-                      <td className="py-4 ps-4 pe-6 text-end font-mono text-slate-400 text-[11px]">
-                        {new Date(b.createdAt).toLocaleString(isAr ? "ar-EG" : "en-US")}
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400">
-                      {isAr ? "لا توجد طلبات حجز مسجلة بعد" : "No booking logs recorded yet"}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {/* Add / Edit Provider Modal */}
       {isAddProviderOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
-          <div className="relative my-8 w-full max-w-3xl rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+          <dialog ref={openModal} aria-labelledby="provider-form-title"
+            onCancel={(event) => {
+              event.preventDefault();
+              if (!isSubmittingProvider) setIsAddProviderOpen(false);
+            }}
+            className="m-auto w-[calc(100%_-_2rem)] max-w-3xl rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl max-h-[85dvh] overflow-y-auto backdrop:bg-slate-900/60">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4 text-start">
-              <h3 className="text-lg font-bold text-slate-900">
+              <h3 id="provider-form-title" className="text-lg font-bold text-slate-900">
                 {editingProvider
                   ? isAr ? "تعديل بيانات العيادة / المركز" : "Edit Provider Details"
                   : isAr ? "إضافة منشأة طبية جديدة للشبكة" : "Add New Medical Provider"}
@@ -1093,34 +998,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setIsAddProviderOpen(false)}
+                aria-label={isAr ? "إغلاق" : "Close"}
+                disabled={isSubmittingProvider}
                 className="rounded-full p-2 text-slate-400 hover:bg-slate-100"
               >
                 ✕
               </button>
             </div>
 
-            <form
-              action={async (formData) => {
-                formData.set("servicesJson", JSON.stringify(servicesList));
-                if (editingProvider) {
-                  formData.set("id", editingProvider.id);
-                }
-                await saveProviderAction(locale, null, formData);
-                setIsAddProviderOpen(false);
-                startTransition(() => {
-                  router.refresh();
-                });
-              }}
-              className="mt-6 space-y-4 text-start"
-            >
+            <form onSubmit={handleSaveProvider} className="mt-6 space-y-4 text-start">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="provider-nameAr" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "اسم المنشأة / الطبيب (بالعربية)" : "Facility Name (Arabic)"}
                   </label>
                   <input
                     type="text"
-                    name="nameAr"
+                    id="provider-nameAr" name="nameAr"
                     required
                     defaultValue={editingProvider?.nameAr || ""}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
@@ -1128,13 +1022,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isAr ? "اسم المنشأة / الطبيب (بالإنجليزية)" : "Facility Name (English)"}
+                  <label htmlFor="provider-nameEn" className="block text-xs font-bold text-slate-700 mb-1">
+                    {isAr ? "الاسم بالإنجليزية (اختياري)" : "Facility Name (English, optional)"}
                   </label>
                   <input
                     type="text"
-                    name="nameEn"
-                    required
+                    id="provider-nameEn" name="nameEn"
                     defaultValue={editingProvider?.nameEn || ""}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
                   />
@@ -1143,11 +1036,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="provider-categoryId" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "القسم الرئيسي أو التخصص" : "Category / Specialty"}
                   </label>
                   <select
-                    name="categoryId"
+                    id="provider-categoryId" name="categoryId"
                     required
                     defaultValue={editingProvider?.categoryId || topCategories[0]?.id || ""}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
@@ -1169,44 +1062,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isAr ? "نسبة الخصم (%)" : "Discount Percentage (%)"}
-                  </label>
-                  <input
-                    type="number"
-                    name="discountPercent"
-                    min="5"
-                    max="90"
-                    required
-                    defaultValue={editingProvider?.discountPercent || 30}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
-                  />
-                </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isAr ? "الرابط الفرعي (Slug)" : "Unique Slug"}
+                  <label htmlFor="provider-slug" className="block text-xs font-bold text-slate-700 mb-1">
+                    {isAr ? "رابط الإدراج (اختياري)" : "Listing URL (optional)"}
                   </label>
                   <input
                     type="text"
-                    name="slug"
-                    required
+                    id="provider-slug" name="slug"
                     defaultValue={editingProvider?.slug || ""}
-                    placeholder="e.g. dr-clinic-name"
+                    dir="ltr"
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
                   />
+                  <p className="mt-1 text-xs text-slate-600">
+                    {isAr ? "يُنشأ الرابط تلقائيًا للإدراج الجديد." : "New listings get a URL automatically."}
+                  </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="provider-phone" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "رقم الهاتف" : "Phone Number"}
                   </label>
                   <input
                     type="text"
-                    name="phone"
+                    id="provider-phone" name="phone"
                     required
                     defaultValue={editingProvider?.phone || ""}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
@@ -1214,15 +1095,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isAr ? "رقم الواتساب للحجز (دولي)" : "WhatsApp Number (Intl)"}
+                  <label htmlFor="provider-whatsapp" className="block text-xs font-bold text-slate-700 mb-1">
+                    {isAr ? "رقم واتساب للحجز" : "WhatsApp number for booking"}
                   </label>
                   <input
                     type="text"
-                    name="whatsapp"
+                    id="provider-whatsapp" name="whatsapp"
                     required
                     defaultValue={editingProvider?.whatsapp || ""}
-                    placeholder="2010xxxxxxxx"
+                    dir="ltr"
+                    inputMode="tel"
+                    placeholder="010xxxxxxxx"
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
                   />
                 </div>
@@ -1230,12 +1113,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="provider-cityAr" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "المدينة (بالعربية)" : "City (Arabic)"}
                   </label>
                   <input
                     type="text"
-                    name="cityAr"
+                    id="provider-cityAr" name="cityAr"
                     required
                     defaultValue={editingProvider?.cityAr || "القاهرة"}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
@@ -1243,12 +1126,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="provider-cityEn" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "المدينة (بالإنجليزية)" : "City (English)"}
                   </label>
                   <input
                     type="text"
-                    name="cityEn"
+                    id="provider-cityEn" name="cityEn"
                     required
                     defaultValue={editingProvider?.cityEn || "Cairo"}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
@@ -1257,75 +1140,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="provider-addressAr" className="block text-xs font-bold text-slate-700 mb-1">
                   {isAr ? "العنوان بالتفصيل (بالعربية)" : "Address (Arabic)"}
                 </label>
                 <input
                   type="text"
-                  name="addressAr"
+                  id="provider-addressAr" name="addressAr"
                   required
                   defaultValue={editingProvider?.addressAr || ""}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
                 />
               </div>
 
-              {/* Dynamic Services & Pricing List */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800">
-                    {isAr ? "قائمة الخدمات والأسعار (قبل وبعد الخصم):" : "Services & Prices (Before/After Discount):"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={addServiceRow}
-                    className="inline-flex items-center gap-1 rounded-xl bg-white border border-slate-300 px-3 py-1 text-xs font-bold text-brand-teal-700 hover:bg-slate-100"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{isAr ? "إضافة خدمة" : "Add Service"}</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {servicesList.map((srv, idx) => (
-                    <div key={srv.id || idx} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder={isAr ? "اسم الخدمة" : "Service Name"}
-                        value={srv.nameAr}
-                        onChange={(e) => updateServiceRow(idx, "nameAr", e.target.value)}
-                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
-                      />
-                      <input
-                        type="number"
-                        placeholder={isAr ? "السعر قبل" : "Original"}
-                        value={srv.originalPrice}
-                        onChange={(e) => updateServiceRow(idx, "originalPrice", parseInt(e.target.value, 10) || 0)}
-                        className="w-20 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono font-semibold"
-                      />
-                      <input
-                        type="number"
-                        placeholder={isAr ? "بعد الخصم" : "Discounted"}
-                        value={srv.discountedPrice}
-                        onChange={(e) => updateServiceRow(idx, "discountedPrice", parseInt(e.target.value, 10) || 0)}
-                        className="w-20 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono font-semibold text-emerald-700"
-                      />
-                      {servicesList.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeServiceRow(idx)}
-                          className="text-rose-500 hover:text-rose-700 text-xs font-bold p-1"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
+              {providerFormError && (
+                <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{providerFormError}</p>
+              )}
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
                 <button
                   type="button"
+                  disabled={isSubmittingProvider}
                   onClick={() => setIsAddProviderOpen(false)}
                   className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                 >
@@ -1333,7 +1166,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-brand-teal-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-brand-teal-700 shadow-sm"
+                  disabled={isSubmittingProvider}
+                  className="rounded-xl bg-brand-teal-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-brand-teal-700 shadow-sm disabled:opacity-50"
                 >
                   {editingProvider
                     ? isAr ? "حفظ التعديلات" : "Update Facility"
@@ -1341,46 +1175,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+          </dialog>
       )}
 
       {/* Register New Patient Modal */}
       {isAddPatientOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
-          <div className="relative my-8 w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl">
+          <dialog ref={openModal} aria-labelledby="patient-form-title"
+            onCancel={(event) => {
+              event.preventDefault();
+              if (!isSubmittingPatient) setIsAddPatientOpen(false);
+            }}
+            className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-2xl max-h-[85dvh] overflow-y-auto backdrop:bg-slate-900/60">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4 text-start">
               <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  {isAr ? "تسجيل مريض جديد وإصدار كارت" : "Register Patient & Issue Card"}
+                <h3 id="patient-form-title" className="text-lg font-bold text-slate-900">
+                  {isAr ? "تسجيل مريض جديد" : "Register patient"}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {isAr ? "يتم إنشاء حساب فوري مع رقم عضوية مشفر للتحقق." : "Instant membership account creation."}
+                  {isAr ? "إنشاء حساب خاص لحفظ المستندات الطبية." : "Create a private account for medical documents."}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddPatientOpen(false)}
+                aria-label={isAr ? "إغلاق" : "Close"}
+                disabled={isSubmittingPatient}
                 className="rounded-full p-2 text-slate-400 hover:bg-slate-100"
               >
                 ✕
               </button>
             </div>
 
-            {patientFormError && (
-              <div className="mt-4 rounded-xl bg-rose-50 p-3 text-xs font-semibold text-rose-700 border border-rose-200 text-start">
-                {patientFormError}
-              </div>
-            )}
-
             <form onSubmit={handleRegisterPatient} className="mt-6 space-y-4 text-start">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="patient-fullNameAr" className="block text-xs font-bold text-slate-700 mb-1">
                   {isAr ? "الاسم رباعياً (بالعربية)" : "Full Name (Arabic)"}
                 </label>
                 <input
                   type="text"
-                  name="fullNameAr"
+                  id="patient-fullNameAr" name="fullNameAr"
                   required
                   placeholder={isAr ? "مثال: حسام علي عبد العزيز" : "e.g. Hossam Ali"}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
@@ -1388,12 +1221,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="patient-fullNameEn" className="block text-xs font-bold text-slate-700 mb-1">
                   {isAr ? "الاسم (بالإنجليزية - اختياري)" : "Full Name (English - Optional)"}
                 </label>
                 <input
                   type="text"
-                  name="fullNameEn"
+                  id="patient-fullNameEn" name="fullNameEn"
                   placeholder="e.g. Hossam Ali"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none"
                 />
@@ -1401,26 +1234,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="patient-nationalId" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "الرقم القومي (14 رقماً)" : "National ID (14 Digits)"}
                   </label>
                   <input
                     type="text"
-                    name="nationalId"
+                    id="patient-nationalId" name="nationalId"
                     required
-                    maxLength={14}
+                    dir="ltr"
+                    inputMode="numeric"
                     placeholder="29901011234567"
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="patient-phone" className="block text-xs font-bold text-slate-700 mb-1">
                     {isAr ? "رقم الهاتف" : "Phone Number"}
                   </label>
                   <input
                     type="text"
-                    name="phone"
+                    id="patient-phone" name="phone"
                     required
                     placeholder="010xxxxxxxx"
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
@@ -1429,20 +1263,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  {isAr ? "كلمة المرور الأولية (افتراضياً Patient@123)" : "Initial Password (default: Patient@123)"}
+                <label htmlFor="patient-password" className="block text-xs font-bold text-slate-700 mb-1">
+                  {isAr ? "كلمة مرور مستقلة" : "Separate password"}
                 </label>
                 <input
-                  type="text"
-                  name="password"
-                  defaultValue="Patient@123"
+                  type="password"
+                  id="patient-password" name="password"
+                  required minLength={8} autoComplete="new-password"
+                  aria-describedby="new-patient-password-help"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-brand-teal-500 focus:outline-none font-mono"
                 />
+                <p id="new-patient-password-help" className="mt-1 text-sm text-slate-600">
+                  {isAr ? "استخدم ٨ أحرف على الأقل. يمكن أن تشمل كلمة المرور أرقامًا. اختر كلمة مرور مختلفة عن الرقم القومي ومن دون مسافات في بدايتها أو نهايتها."
+                    : "Use at least 8 characters. Digits are allowed. Choose a password different from the National ID and leave out leading or trailing spaces."}
+                </p>
+              </div>
+              <div>
+                <label htmlFor="new-patient-confirm-password" className="block text-xs font-bold text-slate-700 mb-1">
+                  {isAr ? "تأكيد كلمة المرور" : "Confirm password"}
+                </label>
+                <input id="new-patient-confirm-password" type="password" name="confirmPassword" required
+                  autoComplete="new-password" className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm" />
               </div>
 
+              {patientFormError && (
+                <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{patientFormError}</p>
+              )}
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
                 <button
                   type="button"
+                  disabled={isSubmittingPatient}
                   onClick={() => setIsAddPatientOpen(false)}
                   className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                 >
@@ -1454,12 +1304,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="inline-flex items-center gap-2 rounded-xl bg-brand-teal-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-brand-teal-700 shadow-sm disabled:opacity-50"
                 >
                   {isSubmittingPatient && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>{isAr ? "تسجيل المريض وإصدار الكارت" : "Create Patient"}</span>
+                  <span>{isAr ? "تسجيل المريض" : "Create Patient"}</span>
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+          </dialog>
       )}
 
       {/* Admin Family Dependents Manager Modal */}
@@ -1473,7 +1322,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </h3>
                 <p className="text-xs text-slate-500">
                   {isAr ? "المستفيد الرئيسي:" : "Primary Member:"}{" "}
-                  <strong className="text-brand-teal-900">{managingFamilyUser.fullNameAr}</strong> ({managingFamilyUser.membershipNo})
+                  <strong className="text-brand-teal-900">{managingFamilyUser.fullNameAr}</strong>
                 </p>
               </div>
               <button
@@ -1523,7 +1372,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* Quick Add Dependent Form */}
             <form onSubmit={handleAdminAddDependent} className="mt-6 rounded-2xl border border-brand-teal-200 bg-brand-teal-50/50 p-4 space-y-3 text-start">
               <span className="block text-xs font-bold text-brand-teal-950">
-                {isAr ? "إضافة فرد تابع جديد لهذا الكارت:" : "Add New Dependent to this Card:"}
+                {isAr ? "إضافة فرد تابع إلى السجل" : "Add dependent to record"}
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input
@@ -1765,6 +1614,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <option value="MEDICAL_EQUIPMENT">{isAr ? "أجهزة ومعدات طبية" : "Medical Equipment"}</option>
                     <option value="PHARMACEUTICAL">{isAr ? "شركات ومخازن أدوية" : "Pharmaceuticals"}</option>
+                    <option value="CHEMOTHERAPY_SUPPLY">{isAr ? "مستلزمات العلاج الكيماوي" : "Chemotherapy supplies"}</option>
                     <option value="CHEMICAL_LAB_SUPPLY">{isAr ? "مستلزمات وكيماويات معامل" : "Chemical & Lab Supplies"}</option>
                   </select>
                 </div>

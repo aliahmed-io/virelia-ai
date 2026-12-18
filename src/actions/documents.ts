@@ -1,153 +1,100 @@
 "use server";
 
 import { getCurrentUser } from "@/lib/auth";
-import { addPatientDocument, deletePatientDocument } from "@/lib/data";
+import { deletePatientDocument } from "@/lib/data";
+import { DOCUMENT_CHUNK_BYTES, DOCUMENT_MAX_BYTES, documentFormat, type PatientDocumentSummary } from "@/lib/document-files";
+import { DocumentStorageError, savePatientDocumentPart } from "@/lib/patient-documents";
 import { revalidatePath } from "next/cache";
-import type { PatientDocumentItem } from "@/lib/mock-data";
 
 export interface DocumentActionResult {
   error?: string;
   success?: boolean;
-  document?: PatientDocumentItem;
+  document?: PatientDocumentSummary;
+  nextOffset?: number;
 }
 
 export async function uploadDocumentAction(
   locale: string,
-  prevState: DocumentActionResult | null,
+  _prevState: DocumentActionResult | null,
   formData: FormData
 ): Promise<DocumentActionResult> {
+  const ar = locale === "ar";
   const user = await getCurrentUser();
-  if (!user) {
-    return {
-      error: locale === "ar" ? "يجب تسجيل الدخول أولاً" : "Authentication required",
-    };
+  if (!user || user.role !== "PATIENT") {
+    return { error: ar ? "يجب تسجيل الدخول أولاً" : "Authentication required" };
   }
 
-  const title = (formData.get("title") as string)?.trim();
-  const categoryRaw = (formData.get("category") as string)?.trim() || "other";
-  const file = formData.get("file") as File | null;
-
+  const title = String(formData.get("title") ?? "").trim();
+  const categoryRaw = String(formData.get("category") ?? "");
+  const file = formData.get("file");
   if (!title) {
-    return {
-      error:
-        locale === "ar"
-          ? "يرجى إدخال اسم أو وصف للمستند"
-          : "Please provide a document title or description",
-    };
+    return { error: ar ? "يرجى إدخال اسم أو وصف للمستند" : "Please provide a document title or description" };
+  }
+  if (!(file instanceof File) || file.size === 0) {
+    return { error: ar ? "يرجى اختيار ملف لرفعه" : "Please select a file to upload" };
   }
 
-  if (!file || file.size === 0) {
-    return {
-      error: locale === "ar" ? "يرجى اختيار ملف لرفعه" : "Please select a file to upload",
-    };
+  const uploadId = String(formData.get("uploadId") ?? "") || undefined;
+  const totalBytes = Number(formData.get("totalBytes") ?? file.size);
+  const offset = Number(formData.get("offset") ?? 0);
+  if (file.size > DOCUMENT_MAX_BYTES || totalBytes > DOCUMENT_MAX_BYTES) {
+    return { error: ar ? "حجم الملف يتجاوز 10 ميجابايت" : "File size exceeds 10 MB" };
+  }
+  if (title.length > 200 || file.name.length > 255 || !Number.isSafeInteger(totalBytes) ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset + file.size > totalBytes ||
+      (uploadId
+        ? !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(uploadId) || file.size > DOCUMENT_CHUNK_BYTES
+        : offset !== 0 || totalBytes !== file.size)) {
+    return { error: ar ? "بيانات المستند غير صالحة" : "Invalid document upload" };
   }
 
-  // Max 10MB limit
-  const MAX_FILE_SIZE = 10 * 1024 * 1024;
-  if (file.size > MAX_FILE_SIZE) {
-    return {
-      error:
-        locale === "ar"
-          ? "حجم الملف يتجاوز الحد الأقصى المسموح به (10 ميجابايت)"
-          : "File size exceeds the 10MB maximum limit",
-    };
+  const format = documentFormat(file.name);
+  if (!format) {
+    return { error: ar ? "صيغة الملف غير مدعومة" : "Unsupported file format" };
   }
 
-  const fileName = file.name;
-  const extension = fileName.split(".").pop()?.toLowerCase() || "";
-  const mimeType = file.type.toLowerCase();
-
-  let fileType: "IMAGE" | "PDF" | "WORD" = "PDF";
-
-  if (
-    mimeType.startsWith("image/") ||
-    ["jpg", "jpeg", "png", "webp", "gif"].includes(extension)
-  ) {
-    fileType = "IMAGE";
-  } else if (
-    mimeType === "application/pdf" ||
-    extension === "pdf"
-  ) {
-    fileType = "PDF";
-  } else if (
-    mimeType.includes("word") ||
-    mimeType.includes("officedocument") ||
-    ["doc", "docx"].includes(extension)
-  ) {
-    fileType = "WORD";
-  } else {
-    return {
-      error:
-        locale === "ar"
-          ? "صيغة الملف غير مدعومة. يرجى رفع صور (JPG/PNG)، ملفات PDF أو مستندات Word (DOC/DOCX) فقط"
-          : "Unsupported file format. Please upload images, PDF, or Word documents (.doc, .docx) only",
-    };
-  }
-
-  const allowedCategories = ["prescription", "lab", "radiology", "report", "other"] as const;
-  const category = (
-    allowedCategories.includes(categoryRaw as (typeof allowedCategories)[number])
-      ? categoryRaw
-      : "other"
-  ) as PatientDocumentItem["category"];
+  const categories = ["prescription", "lab", "radiology", "report", "other"] as const;
+  const category = categories.find((candidate) => candidate === categoryRaw) ?? "other";
 
   try {
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    const resolvedMime = mimeType || (
-      fileType === "IMAGE" ? `image/${extension || "png"}` :
-      fileType === "PDF" ? "application/pdf" :
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    );
-    const fileUrl = `data:${resolvedMime};base64,${buffer.toString("base64")}`;
-
-    const newDoc = await addPatientDocument({
-      userId: user.userId,
-      title,
-      category,
-      fileType,
-      fileName,
-      fileSize: file.size,
-      fileUrl,
+    const result = await savePatientDocumentPart({
+      userId: user.userId, sessionVersion: user.version, title, category, fileName: file.name, fileType: format.fileType,
+      mimeType: format.mimeType, totalBytes, part: new Uint8Array(await file.arrayBuffer()), uploadId, offset,
     });
-
-    revalidatePath(`/${locale}/portal`);
-
-    return {
-      success: true,
-      document: newDoc,
-    };
-  } catch {
-    return {
-      error:
-        locale === "ar"
-          ? "حدث خطأ أثناء رفع وحفظ الملف، يرجى المحاولة لاحقاً"
-          : "An error occurred while uploading the file. Please try again.",
-    };
+    if ("invalidFormat" in result) {
+      return { error: ar ? "محتوى الملف لا يطابق نوعه." : "The file contents do not match its format." };
+    }
+    if ("scanFailure" in result) {
+      return { error: result.scanFailure === "infected"
+        ? (ar ? "لم يجتز الملف فحص الأمان." : "The file did not pass the security scan.")
+        : (ar ? "فحص الأمان غير متاح حالياً. حاول مرة أخرى لاحقاً." : "File scanning is unavailable. Try again later.") };
+    }
+    if (result.document) revalidatePath(ar ? "/ar/portal" : "/en/portal");
+    return { success: true, ...result };
+  } catch (error) {
+    if (error instanceof DocumentStorageError && error.reason === "quota") {
+      return { error: ar ? "مساحة سجل المريض ممتلئة (50 ميجابايت)." : "Your 50 MB patient storage is full." };
+    }
+    if (error instanceof DocumentStorageError && error.reason === "busy") {
+      return { error: ar ? "يوجد رفع جارٍ. انتظر حتى يكتمل أو تنتهي مهلته." :
+        "Another upload is in progress. Wait for it to finish or expire." };
+    }
+    return { error: ar ? "تعذر حفظ المستند، حاول مرة أخرى." : "Could not save the document. Please try again." };
   }
 }
 
-export async function deleteDocumentAction(
-  locale: string,
-  documentId: string
-): Promise<DocumentActionResult> {
+export async function deleteDocumentAction(locale: string, documentId: string): Promise<DocumentActionResult> {
+  const ar = locale === "ar";
   const user = await getCurrentUser();
-  if (!user) {
-    return {
-      error: locale === "ar" ? "يجب تسجيل الدخول أولاً" : "Authentication required",
-    };
+  if (!user || user.role !== "PATIENT") {
+    return { error: ar ? "يجب تسجيل الدخول أولاً" : "Authentication required" };
   }
 
   try {
-    await deletePatientDocument(documentId);
-    revalidatePath(`/${locale}/portal`);
+    if (!(await deletePatientDocument(documentId, user.userId))) throw new Error("Document not found");
+    revalidatePath(ar ? "/ar/portal" : "/en/portal");
     return { success: true };
   } catch {
-    return {
-      error:
-        locale === "ar"
-          ? "حدث خطأ أثناء حذف المستند"
-          : "An error occurred while deleting the document",
-    };
+    return { error: ar ? "حدث خطأ أثناء حذف المستند" : "Could not delete the document." };
   }
 }

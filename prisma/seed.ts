@@ -4,6 +4,9 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === "production" || process.env.SEED_DEMO_DATA !== "1") {
+    throw new Error("Set SEED_DEMO_DATA=1 only when seeding a disposable development database.");
+  }
   console.log("🌱 Starting Family Health (صحة الأسرة) database seed...");
 
   // 1. Password Hashing
@@ -95,6 +98,7 @@ async function main() {
     { slug: "dental", nameAr: "أسنان", nameEn: "Dental", iconName: "Smile", sortOrder: 5 },
     { slug: "ophthalmology", nameAr: "عيون", nameEn: "Ophthalmology", iconName: "Eye", sortOrder: 6 },
     { slug: "physiotherapy", nameAr: "علاج طبيعي", nameEn: "Physical Therapy", iconName: "Activity", sortOrder: 7 },
+    { slug: "nursing", nameAr: "الخدمات التمريضية", nameEn: "Nursing services", iconName: "HeartPulse", sortOrder: 8 },
   ];
 
   const categoryMap = new Map<string, string>();

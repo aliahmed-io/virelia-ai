@@ -1,6 +1,6 @@
 import React from "react";
-import { getCategories, getProviders, getUserByNationalId } from "@/lib/data";
-import { getCurrentUser } from "@/lib/auth";
+import Link from "next/link";
+import { getCategories, getProviders } from "@/lib/data";
 import { DirectoryExplorer } from "@/components/directory/DirectoryExplorer";
 
 interface DirectoryPageProps {
@@ -15,8 +15,6 @@ export default async function DirectoryPage({ params, searchParams }: DirectoryP
 
   const { topCategories, doctorSubSpecialties } = await getCategories();
   const allProviders = await getProviders();
-  const session = await getCurrentUser();
-  const currentUser = session ? await getUserByNationalId(session.nationalId) : null;
 
   return (
     <div className="bg-slate-50 py-10 sm:py-8 min-h-screen">
@@ -31,9 +29,12 @@ export default async function DirectoryPage({ params, searchParams }: DirectoryP
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 max-w-3xl">
             {isAr
-              ? "ابحث وتصفح مقدمي الخدمات الطبية تقدم خصومات مباشرة لحاملي كارت صحة الأسرة بدون حد أقصى أو فترات انتظار."
-              : "Search and browse accredited medical providers offering instant discounts to Family Health cardholders without limits or delays."}
+              ? "ابحث عن الأطباء والمنشآت الطبية والخدمات التمريضية حسب التخصص والمدينة."
+              : "Find doctors, facilities and nursing services by specialty and city."}
           </p>
+          <Link href={`/${locale}/access#provider`} className="inline-block text-sm font-semibold text-brand-teal-800 underline">
+            {isAr ? "اطلب إدراج طبيب أو عيادة" : "Request a doctor or clinic listing"}
+          </Link>
         </div>
 
         {/* Directory Explorer Component */}
@@ -42,7 +43,6 @@ export default async function DirectoryPage({ params, searchParams }: DirectoryP
           topCategories={topCategories}
           doctorSubSpecialties={doctorSubSpecialties}
           locale={locale}
-          currentUser={currentUser}
           initialSearch={q ?? ""}
           initialCategory={category ?? ""}
         />

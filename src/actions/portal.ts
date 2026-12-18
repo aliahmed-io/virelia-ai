@@ -15,7 +15,7 @@ export async function addFamilyMemberAction(
   formData: FormData
 ): Promise<PortalActionResult> {
   const user = await getCurrentUser();
-  if (!user) {
+  if (!user || user.role !== "PATIENT") {
     return {
       error: locale === "ar" ? "يجب تسجيل الدخول أولاً" : "Authentication required",
     };
@@ -84,14 +84,14 @@ export async function removeFamilyMemberAction(
   memberId: string
 ): Promise<PortalActionResult> {
   const user = await getCurrentUser();
-  if (!user) {
+  if (!user || user.role !== "PATIENT") {
     return {
       error: locale === "ar" ? "يجب تسجيل الدخول أولاً" : "Authentication required",
     };
   }
 
   try {
-    await deleteFamilyMember(memberId);
+    if (!(await deleteFamilyMember(memberId, user.userId))) throw new Error("Family member not found");
     revalidatePath(`/${locale}/portal`);
     revalidatePath(`/${locale}/verify/${user.membershipNo}`);
     return { success: true };

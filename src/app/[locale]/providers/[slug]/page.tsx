@@ -1,7 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { getProviderBySlug, getUserByNationalId } from "@/lib/data";
-import { getCurrentUser } from "@/lib/auth";
+import { getProviderBySlug } from "@/lib/data";
 import { ProviderDetailView } from "@/components/provider/ProviderDetailView";
 
 interface ProviderDetailPageProps {
@@ -16,14 +15,11 @@ export default async function ProviderDetailPage({ params }: ProviderDetailPageP
     notFound();
   }
 
-  const session = await getCurrentUser();
-  const currentUser = session ? await getUserByNationalId(session.nationalId) : null;
 
   return (
     <ProviderDetailView
       provider={provider}
       locale={locale}
-      currentUser={currentUser}
     />
   );
 }

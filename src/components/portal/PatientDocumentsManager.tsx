@@ -25,10 +25,10 @@ import {
   deleteDocumentAction,
   type DocumentActionResult,
 } from "@/actions/documents";
-import type { PatientDocumentItem } from "@/lib/mock-data";
+import { DOCUMENT_CHUNK_BYTES, DOCUMENT_MAX_BYTES, DOCUMENT_QUOTA_BYTES, type PatientDocumentSummary } from "@/lib/document-files";
 
 interface PatientDocumentsManagerProps {
-  documents: PatientDocumentItem[];
+  documents: PatientDocumentSummary[];
   locale: string;
 }
 
@@ -44,33 +44,53 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
   const [categoryInput, setCategoryInput] = useState<string>("prescription");
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [previewDoc, setPreviewDoc] = useState<PatientDocumentItem | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<PatientDocumentSummary | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [documentsList, setDocumentsList] = useState<PatientDocumentItem[]>(initialDocuments);
+  const [documentsList, setDocumentsList] = useState(initialDocuments);
+  const [deleteError, setDeleteError] = useState("");
   const [, startTransition] = useTransition();
 
   React.useEffect(() => {
-    setDocumentsList((prev) => {
-      const serverIds = new Set(initialDocuments.map((d) => d.id));
-      const optimisticOnly = prev.filter((d) => !serverIds.has(d.id));
-      return [...initialDocuments, ...optimisticOnly];
-    });
+    setDocumentsList(initialDocuments);
   }, [initialDocuments]);
 
   const [state, formAction, isPending] = useActionState<DocumentActionResult | null, FormData>(
-    async (prevState, formData) => {
-      const res = await uploadDocumentAction(locale, prevState, formData);
-      if (res.success && res.document) {
-        const doc = res.document;
-        setDocumentsList((prev) => [doc, ...prev]);
-        setIsUploading(false);
-        setSelectedFile(null);
-        setTitleInput("");
-        startTransition(() => {
-          router.refresh();
-        });
+    async (_previous, formData) => {
+      const file = formData.get("file");
+      if (!(file instanceof File) || file.size === 0) {
+        return { error: isAr ? "يرجى اختيار ملف لرفعه" : "Please select a file to upload" };
       }
-      return res;
+      if (file.size > DOCUMENT_MAX_BYTES) {
+        return { error: isAr ? "حجم الملف يتجاوز 10 ميجابايت" : "File size exceeds 10 MB" };
+      }
+
+      const failure = { error: isAr ? "تعذر إكمال الرفع، حاول مرة أخرى." : "Could not complete the upload. Please try again." };
+      formData.set("uploadId", crypto.randomUUID());
+      formData.set("totalBytes", String(file.size));
+      for (let offset = 0; offset < file.size;) {
+        const end = Math.min(offset + DOCUMENT_CHUNK_BYTES, file.size);
+        formData.set("offset", String(offset));
+        formData.set("file", file.slice(offset, end, file.type), file.name);
+        let response: DocumentActionResult;
+        try {
+          response = await uploadDocumentAction(locale, null, formData)
+            .catch(() => uploadDocumentAction(locale, null, formData));
+        } catch {
+          return failure;
+        }
+        if (response.error) return response;
+        if (response.document) {
+          const document = response.document;
+          setDocumentsList((previous) => [document, ...previous.filter((item) => item.id !== document.id)]);
+          setIsUploading(false);
+          setSelectedFile(null);
+          setTitleInput("");
+          return response;
+        }
+        if (!response.nextOffset || response.nextOffset < end || response.nextOffset >= file.size) return failure;
+        offset = response.nextOffset;
+      }
+      return failure;
     },
     null
   );
@@ -87,12 +107,17 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
     }
 
     setDeletingId(docId);
-    setDocumentsList((prev) => prev.filter((d) => d.id !== docId));
+    setDeleteError("");
     try {
-      await deleteDocumentAction(locale, docId);
-      startTransition(() => {
-        router.refresh();
-      });
+      const response = await deleteDocumentAction(locale, docId);
+      if (response.error) {
+        setDeleteError(response.error);
+      } else {
+        setDocumentsList((previous) => previous.filter((document) => document.id !== docId));
+        startTransition(() => router.refresh());
+      }
+    } catch {
+      setDeleteError(isAr ? "تعذر حذف المستند." : "Could not delete the document.");
     } finally {
       setDeletingId(null);
     }
@@ -105,7 +130,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
   };
 
   const totalBytesUsed = documentsList.reduce((acc, curr) => acc + (curr.fileSize || 0), 0);
-  const storageCapacityBytes = 50 * 1024 * 1024; // 50 MB quota
+  const storageCapacityBytes = DOCUMENT_QUOTA_BYTES;
   const storagePercentage = Math.min(100, Math.round((totalBytesUsed / storageCapacityBytes) * 100));
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -383,6 +408,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
 
       {/* Documents Grid / Table */}
       <div className="mt-6">
+        {deleteError && <p role="alert" className="mb-3 text-sm text-rose-700">{deleteError}</p>}
         {filteredDocs.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredDocs.map((doc) => (
@@ -416,6 +442,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
                 {/* Footer Actions */}
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
+                    {doc.scannedAt ? <>
                     {/* Preview Button */}
                     <button
                       type="button"
@@ -429,7 +456,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
 
                     {/* Download Link */}
                     <a
-                      href={doc.fileUrl}
+                      href={`/api/patient-documents/${encodeURIComponent(doc.id)}`}
                       download={doc.fileName}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 transition-colors"
                       title={isAr ? "تحميل المستند" : "Download"}
@@ -437,6 +464,12 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
                       <Download className="h-3 w-3" />
                       <span>{isAr ? "تحميل" : "Save"}</span>
                     </a>
+                    </> : (
+                      <p className="text-xs text-slate-700">
+                        {isAr ? "المعاينة والتنزيل غير متاحين حتى اكتمال فحص الأمان." :
+                          "Preview and download are unavailable until this file passes a security scan."}
+                      </p>
+                    )}
                   </div>
 
                   {/* Delete Button */}
@@ -509,22 +542,12 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
             {/* Modal Body: File Type Dependent */}
             <div className="flex-1 overflow-auto p-4 sm:p-6 bg-slate-50 text-center flex items-center justify-center min-h-[300px]">
               {previewDoc.fileType === "IMAGE" ? (
-                previewDoc.fileUrl && previewDoc.fileUrl.startsWith("data:") ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={previewDoc.fileUrl}
-                    alt={previewDoc.title}
-                    className="max-h-[60vh] max-w-full rounded-xl object-contain shadow-sm"
-                  />
-                ) : (
-                  <div className="space-y-3 py-8">
-                    <FileImage className="mx-auto h-16 w-16 text-emerald-600" />
-                    <p className="text-xs font-bold text-slate-700">
-                      {isAr ? "معاينة صورة الفحص الطبي" : "Medical Image Preview"}
-                    </p>
-                    <p className="text-[11px] text-slate-500 font-mono">{previewDoc.fileName}</p>
-                  </div>
-                )
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`/api/patient-documents/${encodeURIComponent(previewDoc.id)}?preview=1`}
+                  alt={previewDoc.title}
+                  className="max-h-[60vh] max-w-full rounded-xl object-contain shadow-sm"
+                />
               ) : previewDoc.fileType === "PDF" ? (
                 <div className="space-y-3 py-8">
                   <FileText className="mx-auto h-16 w-16 text-rose-600" />
@@ -533,7 +556,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
                   </p>
                   <p className="text-[11px] text-slate-500 font-mono">{previewDoc.fileName}</p>
                   <a
-                    href={previewDoc.fileUrl}
+                    href={`/api/patient-documents/${encodeURIComponent(previewDoc.id)}`}
                     download={previewDoc.fileName}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-brand-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-teal-700"
                   >
@@ -549,7 +572,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
                   </p>
                   <p className="text-[11px] text-slate-500 font-mono">{previewDoc.fileName}</p>
                   <a
-                    href={previewDoc.fileUrl}
+                    href={`/api/patient-documents/${encodeURIComponent(previewDoc.id)}`}
                     download={previewDoc.fileName}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-brand-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-teal-700"
                   >
@@ -563,7 +586,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
             {/* Modal Footer */}
             <div className="flex items-center justify-between border-t border-slate-200 p-4 bg-white">
               <span className="text-[11px] text-slate-500">
-                {isAr ? "مستند مشفر ومخزن بأمان" : "Encrypted & securely stored"}
+                {isAr ? "مستند خاص" : "Private document"}
               </span>
               <button
                 type="button"

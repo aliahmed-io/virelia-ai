@@ -26,8 +26,13 @@ interface CompaniesPageProps {
 
 export default async function CompaniesPage({ params, searchParams }: CompaniesPageProps) {
   const { locale } = await params;
-  const { type, q } = await searchParams;
+  const query = await searchParams;
+  const q = typeof query.q === "string" ? query.q.trim().slice(0, 160) : undefined;
+  const type = typeof query.type === "string" && [
+    "ALL", "MEDICAL_EQUIPMENT", "PHARMACEUTICAL", "CHEMOTHERAPY_SUPPLY", "CHEMICAL_LAB_SUPPLY",
+  ].includes(query.type) ? query.type : undefined;
   const isAr = locale === "ar";
+  const filtered = Boolean(q?.trim() || (type && type !== "ALL"));
   const ArrowIcon = isAr ? ArrowLeft : ArrowRight;
 
   const companies = await getMedicalCompanies({
@@ -40,6 +45,7 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
     { id: "ALL", labelAr: "جميع الشركات والمعدات", labelEn: "All Companies", icon: Briefcase },
     { id: "MEDICAL_EQUIPMENT", labelAr: "أجهزة ومعدات طبية", labelEn: "Medical Equipment", icon: Stethoscope },
     { id: "PHARMACEUTICAL", labelAr: "شركات ومخازن أدوية", labelEn: "Pharmaceuticals", icon: Pill },
+    { id: "CHEMOTHERAPY_SUPPLY", labelAr: "مستلزمات العلاج الكيماوي", labelEn: "Chemotherapy supplies", icon: FlaskConical },
     { id: "CHEMICAL_LAB_SUPPLY", labelAr: "مستلزمات وكيماويات معامل", labelEn: "Chemical & Lab Supplies", icon: FlaskConical },
   ];
 
@@ -48,7 +54,7 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {/* Navigation Breadcrumb */}
         <div className="mb-6 flex items-center gap-2 text-xs font-semibold text-slate-500">
-          <Link href={`/${locale}`} className="hover:text-brand-teal-600 transition-colors">
+          <Link href={`/${locale}`} className="text-slate-700 hover:text-brand-teal-800 transition-colors">
             {isAr ? "الرئيسية" : "Home"}
           </Link>
           <span>/</span>
@@ -56,14 +62,14 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
         </div>
 
         {/* Hero Banner */}
-        <div className="rounded-3xl border border-brand-teal-500/20 bg-gradient-to-br from-brand-teal-800 via-brand-teal-900 to-slate-900 p-8 sm:p-12 text-white shadow-xl shadow-brand-teal-950/20 relative overflow-hidden mb-10">
+        <div className="rounded-3xl border border-brand-teal-500/20 bg-brand-teal-800 p-8 sm:p-12 text-white shadow-xl shadow-brand-teal-950/20 relative overflow-hidden mb-10">
           <div className="absolute -end-16 -top-16 h-64 w-64 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
           
           <div className="relative z-10 max-w-3xl text-start space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 px-3.5 py-1 text-xs font-bold text-emerald-300 border border-emerald-400/30">
                 <CreditCard className="h-3.5 w-3.5" />
-                {isAr ? "تسهيلات تقسيط حتى 36 شهراً" : "Installment Plans up to 36 Months"}
+                {isAr ? "خيارات تقسيط حسب الشركة" : "Installment options by company"}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1 text-xs font-bold text-slate-200 border border-white/15">
                 <Sparkles className="h-3.5 w-3.5 text-amber-300" />
@@ -79,8 +85,8 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
 
             <p className="text-sm sm:text-base text-slate-200 leading-relaxed">
               {isAr
-                ? "جهّز عيادتك أو مركزك الطبي بأحدث أجهزة السونار، كراسي الأسنان، أجهزة رسم القلب، كواشف المعامل وبكجات أدوية الطوارئ بأسعار الكاش المباشرة أو بأنظمة تقسيط ميسرة وبدون تعقيدات بنكية."
-                : "Equip your medical clinic with 4D ultrasound, dental units, ECG systems, and lab reagents with direct cash discounts or flexible installment plans."}
+                ? "ابحث عن موردي الأجهزة والأدوية والمستلزمات الطبية، وتواصل مع الشركة للاستفسار عن المنتجات والتقسيط."
+                : "Find equipment, pharmaceutical and medical supply companies. Contact suppliers about products and available installments."}
             </p>
           </div>
         </div>
@@ -113,6 +119,7 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
           <form method="GET" action={`/${locale}/companies`} className="relative max-w-xl text-start">
             {type && <input type="hidden" name="type" value={type} />}
             <input
+              aria-label={isAr ? "البحث عن شركة" : "Search companies"}
               type="text"
               name="q"
               defaultValue={q || ""}
@@ -158,9 +165,9 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
                   </div>
 
                   {/* Company Name & Bio */}
-                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 mb-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 mb-2">
                     {isAr ? comp.nameAr : comp.nameEn}
-                  </h3>
+                  </h2>
 
                   <p className="text-xs text-slate-600 leading-relaxed mb-4 line-clamp-3">
                     {isAr ? comp.bioAr : comp.bioEn}
@@ -229,18 +236,22 @@ export default async function CompaniesPage({ params, searchParams }: CompaniesP
         ) : (
           <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-sm">
             <Briefcase className="h-12 w-12 text-slate-300 mx-auto mb-3" />
-            <h3 className="text-base font-bold text-slate-800 mb-1">
-              {isAr ? "لم يتم العثور على شركات مطابقة" : "No matching companies found"}
-            </h3>
+            <h2 className="text-base font-bold text-slate-800 mb-1">
+              {filtered
+                ? (isAr ? "لم يتم العثور على شركات مطابقة" : "No matching companies found")
+                : (isAr ? "لم تُنشر شركات بعد" : "No suppliers are listed yet")}
+            </h2>
             <p className="text-xs text-slate-500 mb-4">
-              {isAr ? "جرب تصفح جميع الفئات أو إزالة كلمات البحث" : "Try clearing your search query or browsing all types"}
+              {filtered
+                ? (isAr ? "جرب تصفح جميع الفئات أو إزالة كلمات البحث" : "Try clearing your search or browsing all types.")
+                : (isAr ? "تواصل مع الدعم للاستفسار عن توفر الموردين." : "Contact support to ask about supplier availability.")}
             </p>
-            <Link
+            {filtered && <Link
               href={`/${locale}/companies`}
               className="inline-flex items-center gap-1.5 rounded-xl bg-brand-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-teal-700"
             >
               <span>{isAr ? "عرض جميع الشركات" : "Show All Companies"}</span>
-            </Link>
+            </Link>}
           </div>
         )}
       </div>

@@ -27,7 +27,8 @@ export async function submitWhatsAppBooking(data: BookingInput): Promise<Booking
     };
   }
 
-  const currentUser = await getCurrentUser();
+  const session = await getCurrentUser();
+  const currentUser = session?.role === "PROVIDER" ? null : session;
 
   // Log to database / runtime repository
   try {

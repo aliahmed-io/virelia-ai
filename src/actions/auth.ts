@@ -2,6 +2,10 @@
 
 import { authenticateCredentials, setSessionCookie, clearSessionCookie } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { routing } from "@/i18n/routing";
+import { normalizeDigits, normalizeNationalId } from "@/lib/national-id";
+import { accountHome, isAccountRole } from "@/lib/account-role";
+import { providerDisplayName, validProviderLoginName } from "@/lib/provider-login-name";
 
 export interface LoginActionResult {
   error?: string;
@@ -13,44 +17,58 @@ export async function loginAction(
   prevState: LoginActionResult | null,
   formData: FormData
 ): Promise<LoginActionResult> {
-  const nationalId = formData.get("nationalId") as string;
-  const password = formData.get("password") as string;
-  const redirectTo = formData.get("redirect") as string | null;
+  locale = locale === "en" ? "en" : routing.defaultLocale;
+  const nationalId = normalizeNationalId(String(formData.get("nationalId") ?? ""));
+  const password = formData.get("password");
+  const redirectTo = formData.get("redirect");
+  const role = formData.get("role");
+  if (!isAccountRole(role)) return { error: locale === "ar" ? "اختر نوع الحساب." : "Choose an account type." };
+  const providerName = role === "PROVIDER" ? providerDisplayName(String(formData.get("name") ?? "")) : "";
 
-  if (!nationalId || !password) {
+  if (role === "PROVIDER" && !validProviderLoginName(providerName) &&
+      !/^\d{14}$/.test(normalizeNationalId(providerName))) {
+    return { error: locale === "ar" ? "أدخل اسم الدخول." : "Enter your sign-in name." };
+  }
+  if (role !== "PROVIDER" && !/^\d{14}$/.test(nationalId)) {
+    return { error: locale === "ar" ? "أدخل الرقم القومي المكون من 14 رقمًا." : "Enter your 14-digit National ID." };
+  }
+
+  if (typeof password !== "string" || !password || Buffer.byteLength(password) > 72) {
     return {
       error:
         locale === "ar"
-          ? "يرجى إدخال الرقم القومي وكلمة المرور"
-          : "Please enter both National ID and Password",
+          ? "أدخل كلمة المرور التي حصلت عليها عند تفعيل حسابك."
+          : "Enter the password you received when your account was set up.",
     };
   }
 
-  const authResult = await authenticateCredentials(nationalId, password);
+  const authenticator = normalizeDigits(String(formData.get("authenticator") ?? "").trim());
+  const authResult = await authenticateCredentials(role === "PROVIDER" ? providerName : nationalId, password, authenticator, role).catch(() => null);
 
   if (!authResult) {
+    if (role === "PROVIDER") {
+      return { error: locale === "ar" ? "تعذر تسجيل الدخول. تحقق من بياناتك أو تواصل مع الإدارة لإعادة تعيين كلمة المرور." :
+        "Could not sign in. Check your details or contact administration for a password reset." };
+    }
     return {
       error:
         locale === "ar"
-          ? "الرقم القومي أو كلمة المرور غير صحيحة"
-          : "Invalid National ID or Password",
+          ? (role === "ADMIN" ? "تعذر تسجيل الدخول. تحقق من بيانات دخول المسؤول." : "تعذر تسجيل الدخول. تحقق من الرقم القومي وكلمة المرور أو اضغط «نسيت كلمة المرور؟».")
+          : (role === "ADMIN" ? "Could not sign in. Check your admin sign-in details." : "Could not sign in. Check your National ID and password, or use “Forgot your password?”"),
     };
   }
 
-  await setSessionCookie(authResult.token);
+  await setSessionCookie(authResult.token, authResult.user.role);
 
-  if (redirectTo && redirectTo.startsWith(`/${locale}`)) {
+  if (authResult.user.role === "ADMIN" && typeof redirectTo === "string" &&
+      new RegExp(`^/${locale}/admin/provider-accounts/[a-zA-Z0-9_-]+$`).test(redirectTo)) {
     redirect(redirectTo);
   }
 
-  if (authResult.user.role === "ADMIN") {
-    redirect(`/${locale}/admin`);
-  } else {
-    redirect(`/${locale}/portal`);
-  }
+  redirect(accountHome(locale, authResult.user.role));
 }
 
 export async function logoutAction(locale: string) {
   await clearSessionCookie();
-  redirect(`/${locale}/login`);
+  redirect(`/${locale === "en" ? "en" : routing.defaultLocale}/login`);
 }

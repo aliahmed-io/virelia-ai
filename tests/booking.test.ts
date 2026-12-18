@@ -1,5 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { submitWhatsAppBooking } from "../src/actions/booking";
+
+vi.mock("../src/lib/data", async () => {
+  const { INITIAL_PROVIDERS } = await import("../src/lib/mock-data");
+  return {
+    getProviderBySlug: async (slug: string) => INITIAL_PROVIDERS.find((provider) => provider.slug === slug),
+    recordBookingLog: vi.fn(),
+  };
+});
+vi.mock("../src/lib/auth", () => ({ getCurrentUser: async () => null }));
 
 describe("WhatsApp Booking Dispatch Engine", () => {
   it("formats Arabic WhatsApp booking URL with all 5 mandatory fields", async () => {

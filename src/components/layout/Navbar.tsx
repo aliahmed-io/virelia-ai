@@ -8,7 +8,7 @@ import { LanguageSwitcher } from "./LanguageSwitcher";
 import {
   Menu,
   X,
-  CreditCard,
+  ClipboardList,
   Building2,
   Home,
   ShieldCheck,
@@ -20,16 +20,19 @@ import {
 } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
 import type { SessionPayload } from "@/lib/auth";
+import { accountHome } from "@/lib/account-role";
 
 interface NavbarProps {
   locale: string;
-  user: SessionPayload | null;
+  user: Pick<SessionPayload, "role" | "fullNameAr" | "fullNameEn"> | null;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ locale, user }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
   const isAr = locale === "ar";
+  const isProvider = user?.role === "PROVIDER";
+  const accountInitial = user?.role === "ADMIN" ? "A" : isProvider ? "D" : "P";
 
   const navLinks = [
     {
@@ -48,9 +51,9 @@ export const Navbar: React.FC<NavbarProps> = ({ locale, user }) => {
       icon: Briefcase,
     },
     {
-      href: `/${locale}/portal`,
-      label: isAr ? "كارت العائلة" : "Family Card",
-      icon: CreditCard,
+      href: `/${locale}/${isProvider ? "provider" : "portal"}`,
+      label: isProvider ? (isAr ? "إدراجي" : "My Listing") : (isAr ? "سجل المريض" : "Patient Records"),
+      icon: isProvider ? Building2 : ClipboardList,
     },
     {
       href: `/${locale}/download`,
@@ -110,18 +113,15 @@ export const Navbar: React.FC<NavbarProps> = ({ locale, user }) => {
           {user ? (
             <div className="flex items-center gap-3">
               <Link
-                href={user.role === "ADMIN" ? `/${locale}/admin` : `/${locale}/portal`}
+                href={accountHome(locale, user.role)}
                 className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-brand-teal-400 hover:bg-brand-teal-50/50"
               >
                 <div className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-teal-600 text-[11px] font-bold text-white">
-                  {user.role === "ADMIN" ? "A" : "P"}
+                  {accountInitial}
                 </div>
                 <div className="flex flex-col text-start">
                   <span className="font-bold text-slate-900">
                     {isAr ? user.fullNameAr : user.fullNameEn || user.fullNameAr}
-                  </span>
-                  <span className="text-[10px] text-brand-teal-700 font-mono">
-                    {user.membershipNo}
                   </span>
                 </div>
               </Link>
@@ -193,14 +193,11 @@ export const Navbar: React.FC<NavbarProps> = ({ locale, user }) => {
                   <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3">
                     <div className="flex items-center gap-3">
                       <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-teal-600 font-bold text-white">
-                        {user.role === "ADMIN" ? "A" : "P"}
+                        {accountInitial}
                       </div>
                       <div className="flex flex-col text-start">
                         <span className="font-bold text-slate-900 text-sm">
                           {isAr ? user.fullNameAr : user.fullNameEn || user.fullNameAr}
-                        </span>
-                        <span className="text-xs text-brand-teal-700 font-mono">
-                          {user.membershipNo}
                         </span>
                       </div>
                     </div>

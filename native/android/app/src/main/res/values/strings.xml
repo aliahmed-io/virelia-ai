@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Family Health</string>
+    <string name="save_document">Save document</string>
+    <string name="public_download_notice">The file will be saved in Downloads and will remain there after you sign out. Only save medical files on a device you trust.</string>
+    <string name="download_failed">Could not save the document. Please try again.</string>
+    <color name="app_icon_background">#156570</color>
+</resources>

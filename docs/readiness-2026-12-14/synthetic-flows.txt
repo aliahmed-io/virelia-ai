@@ -1,0 +1,11 @@
+login 0 Patient records
+login 1 Patient records
+login 2 Family Health Control Dashboard
+patient admin redirect http://localhost:3149/en/portal
+non-PDF named PDF 200 true private, no-store other 404 admin 401 guest 401
+deleted 404
+active false http://localhost:3149/en/login?redirect=/en/portal
+active true http://localhost:3149/en/portal
+logout http://localhost:3149/en/login?redirect=%2Fen%2Fportal
+/en/providers/dr-tarek-el-banna 200 [ 'Dr. Tarek El-Banna Internal Medicine Clinic' ]
+/en/companies/audit-company 200 [ 'Sample' ]

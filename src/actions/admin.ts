@@ -3,6 +3,7 @@
 import { getCurrentUser } from "@/lib/auth";
 import {
   upsertProvider,
+  getProviders,
   deleteProvider,
   createPatientUser,
   toggleUserActive,
@@ -19,6 +20,10 @@ import {
 import type { CompanyType } from "@/lib/mock-data";
 import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
+import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { normalizeDigits, normalizeNationalId } from "@/lib/national-id";
+import { normalizeProviderWhatsApp } from "@/lib/provider-contact";
 
 export interface AdminActionResult {
   error?: string;
@@ -39,67 +44,55 @@ export async function saveProviderAction(
   }
 
   const id = formData.get("id") as string | null;
-  const nameAr = (formData.get("nameAr") as string)?.trim();
-  const nameEn = (formData.get("nameEn") as string)?.trim();
-  const slug = (formData.get("slug") as string)?.trim() || nameEn.toLowerCase().replace(/\s+/g, "-");
-  const categoryId = formData.get("categoryId") as string;
-  const specialtyTitleAr = (formData.get("specialtyTitleAr") as string)?.trim() || nameAr;
-  const specialtyTitleEn = (formData.get("specialtyTitleEn") as string)?.trim() || nameEn;
-  const bioAr = (formData.get("bioAr") as string)?.trim() || "";
-  const bioEn = (formData.get("bioEn") as string)?.trim() || "";
-  const discountPercent = parseInt(formData.get("discountPercent") as string, 10) || 20;
-  const cityAr = (formData.get("cityAr") as string)?.trim() || "القاهرة";
-  const cityEn = (formData.get("cityEn") as string)?.trim() || "Cairo";
-  const addressAr = (formData.get("addressAr") as string)?.trim() || "";
-  const addressEn = (formData.get("addressEn") as string)?.trim() || "";
-  const phone = (formData.get("phone") as string)?.trim() || "";
-  const whatsapp = (formData.get("whatsapp") as string)?.trim() || "";
-  const workingHoursAr = (formData.get("workingHoursAr") as string)?.trim() || undefined;
-  const workingHoursEn = (formData.get("workingHoursEn") as string)?.trim() || undefined;
-  const isFeatured = formData.get("isFeatured") === "true";
-  const isActive = formData.get("isActive") !== "false";
+  const nameAr = String(formData.get("nameAr") ?? "").trim();
+  const nameEn = String(formData.get("nameEn") ?? "").trim() || nameAr;
+  const categoryId = String(formData.get("categoryId") ?? "").trim();
+  const phone = normalizeDigits(String(formData.get("phone") ?? "").trim());
+  const whatsappInput = String(formData.get("whatsapp") ?? "").trim();
+  const manualSlug = String(formData.get("slug") ?? "").trim();
 
-  // Parse servicesJson
-  const servicesJsonRaw = formData.get("servicesJson") as string;
-  let servicesJson = [];
-  try {
-    servicesJson = servicesJsonRaw ? JSON.parse(servicesJsonRaw) : [];
-  } catch {
-    servicesJson = [];
-  }
-
-  if (!nameAr || !nameEn || !categoryId || !whatsapp) {
+  if (!nameAr || !categoryId || !phone || !whatsappInput) {
     return {
       error:
         locale === "ar"
-          ? "يرجى استيفاء الحقول الأساسية (الاسم، القسم، رقم الواتساب)"
-          : "Please complete required fields (Name, Category, WhatsApp)",
+          ? "أدخل الاسم بالعربية، والتخصص، ورقمي الهاتف وواتساب."
+          : "Enter the Arabic name, category, phone and WhatsApp number.",
     };
   }
 
   try {
+    const existing = id ? (await getProviders({ onlyActive: false })).find((provider) => provider.id === id) : undefined;
+    if (id && !existing) {
+      return { error: locale === "ar" ? "لم يعد هذا الإدراج موجودًا." : "This listing no longer exists." };
+    }
+    const suppliedSlug = manualSlug.toLowerCase();
+    if (manualSlug && manualSlug !== existing?.slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(suppliedSlug)) {
+      return { error: locale === "ar" ? "استخدم حروفًا إنجليزية وأرقامًا وشرطات في رابط الإدراج." : "Use English letters, digits and hyphens in the listing URL." };
+    }
+    const slugPrefix = nameEn.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "");
+    const slug = manualSlug === existing?.slug ? existing.slug
+      : suppliedSlug || existing?.slug || `${slugPrefix || "provider"}-${randomUUID()}`;
+    const whatsapp = normalizeProviderWhatsApp(whatsappInput);
+    if (whatsappInput !== existing?.whatsapp && !/^[1-9]\d{6,14}$/.test(whatsapp)) {
+      return { error: locale === "ar" ? "أدخل رقم واتساب مصريًا أو رقمًا دوليًا يبدأ بمفتاح الدولة." : "Enter an Egyptian mobile number or a WhatsApp number with the country code." };
+    }
+
     await upsertProvider({
+      ...existing,
       id: id || undefined,
       slug,
       categoryId,
       nameAr,
       nameEn,
-      specialtyTitleAr,
-      specialtyTitleEn,
-      bioAr,
-      bioEn,
-      discountPercent,
-      servicesJson,
-      cityAr,
-      cityEn,
-      addressAr,
-      addressEn,
+      specialtyTitleAr: existing?.specialtyTitleAr === existing?.nameAr ? nameAr : existing?.specialtyTitleAr,
+      specialtyTitleEn: existing?.specialtyTitleEn === existing?.nameEn ? nameEn : existing?.specialtyTitleEn,
+      discountPercent: existing?.discountPercent ?? 0,
+      cityAr: String(formData.get("cityAr") ?? "").trim() || "القاهرة",
+      cityEn: String(formData.get("cityEn") ?? "").trim() || "Cairo",
+      addressAr: String(formData.get("addressAr") ?? "").trim(),
+      addressEn: String(formData.get("addressEn") ?? existing?.addressEn ?? "").trim(),
       phone,
-      whatsapp,
-      workingHoursAr,
-      workingHoursEn,
-      isFeatured,
-      isActive,
+      whatsapp: whatsappInput === existing?.whatsapp ? whatsappInput : whatsapp,
     });
 
     revalidatePath(`/${locale}/admin`);
@@ -107,8 +100,11 @@ export async function saveProviderAction(
     revalidatePath(`/${locale}`);
 
     return { success: true };
-  } catch {
-    return { error: "Failed to save provider" };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { error: locale === "ar" ? "رابط الإدراج مستخدم بالفعل. غيّره أو اتركه فارغًا." : "This listing URL is already in use. Change it or leave it blank." };
+    }
+    return { error: locale === "ar" ? "تعذر حفظ الإدراج. تحقق من التخصص وحاول مرة أخرى." : "Could not save the listing. Check the category and try again." };
   }
 }
 
@@ -122,7 +118,7 @@ export async function deleteProviderAction(locale: string, providerId: string): 
   }
 
   try {
-    await deleteProvider(providerId);
+    if (!(await deleteProvider(providerId))) throw new Error("Provider not found");
     revalidatePath(`/${locale}/admin`);
     revalidatePath(`/${locale}/directory`);
     return { success: true };
@@ -165,9 +161,9 @@ export async function registerPatientAction(
 
   const fullNameAr = (formData.get("fullNameAr") as string)?.trim();
   const fullNameEn = (formData.get("fullNameEn") as string)?.trim() || undefined;
-  const nationalId = (formData.get("nationalId") as string)?.trim();
+  const nationalId = normalizeNationalId(String(formData.get("nationalId") ?? ""));
   const phone = (formData.get("phone") as string)?.trim();
-  const passwordPlain = (formData.get("password") as string)?.trim() || nationalId;
+  const passwordPlain = formData.get("password");
 
   if (!fullNameAr || !nationalId || !phone) {
     return {
@@ -187,6 +183,14 @@ export async function registerPatientAction(
     };
   }
 
+  if (typeof passwordPlain !== "string" || passwordPlain.trim() !== passwordPlain ||
+      passwordPlain.length < 8 || Buffer.byteLength(passwordPlain) > 72 || normalizeNationalId(passwordPlain) === nationalId) {
+    return { error: locale === "ar" ? "اختر كلمة مرور مستقلة من ٨ أحرف على الأقل." : "Choose a separate password with at least 8 characters." };
+  }
+  if (passwordPlain !== formData.get("confirmPassword")) {
+    return { error: locale === "ar" ? "كلمتا المرور غير متطابقتين. أعد كتابة كلمة المرور في حقل التأكيد." : "The passwords do not match. Re-enter the password in the confirmation field." };
+  }
+
   try {
     const passwordHash = await bcrypt.hash(passwordPlain, 10);
     await createPatientUser({
@@ -199,8 +203,12 @@ export async function registerPatientAction(
 
     revalidatePath(`/${locale}/admin`);
     return { success: true };
-  } catch {
-    return { error: "Failed to register patient" };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" &&
+        Array.isArray(error.meta?.target) && error.meta.target.includes("nationalId")) {
+      return { error: locale === "ar" ? "يوجد حساب بهذا الرقم القومي. ابحث عنه في حسابات المرضى." : "An account already uses this National ID. Look it up under Patient accounts." };
+    }
+    return { error: locale === "ar" ? "تعذر حفظ حساب المريض. حاول مرة أخرى." : "Could not save the patient account. Try again." };
   }
 }
 
@@ -214,7 +222,7 @@ export async function toggleUserStatusAction(locale: string, userId: string): Pr
   }
 
   try {
-    await toggleUserActive(userId);
+    if (!(await toggleUserActive(userId, user.userId))) return { error: locale === "ar" ? "تعذر تغيير حالة الحساب" : "Could not change account status" };
     revalidatePath(`/${locale}/admin`);
     return { success: true };
   } catch {
@@ -326,7 +334,7 @@ export async function adminDeleteFamilyMemberAction(locale: string, memberId: st
   }
 
   try {
-    await deleteFamilyMember(memberId);
+    if (!(await deleteFamilyMember(memberId))) throw new Error("Family member not found");
     revalidatePath(`/${locale}/admin`);
     return { success: true };
   } catch {
@@ -344,7 +352,7 @@ export async function togglePatientDeceasedAction(locale: string, userId: string
   }
 
   try {
-    await togglePatientDeceased(userId);
+    if (!(await togglePatientDeceased(userId, user.userId))) return { error: locale === "ar" ? "تعذر تحديث حالة المريض" : "Could not update patient status" };
     revalidatePath(`/${locale}/admin`);
     return { success: true };
   } catch {
@@ -362,7 +370,7 @@ export async function deletePatientAction(locale: string, userId: string): Promi
   }
 
   try {
-    await deletePatientUser(userId);
+    if (!(await deletePatientUser(userId, user.userId))) return { error: locale === "ar" ? "سجّل حالة الوفاة قبل حذف سجل المريض" : "Mark the patient deceased before deleting the record" };
     revalidatePath(`/${locale}/admin`);
     return { success: true };
   } catch {

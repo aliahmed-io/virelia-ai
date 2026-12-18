@@ -1,0 +1,66 @@
+name: Web quality checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: family_health_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/family_health_ci
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      FH_SYNTHETIC_E2E: "1"
+      DOCUMENT_SCANNER_URL: http://127.0.0.1:33091/scan
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: |
+          echo "JWT_SECRET=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+          echo "ADMIN_MFA_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "DOCUMENT_SCANNER_TOKEN=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: node --test tests/scanner-gateway.test.mjs
+      - run: node --test tests/mobile-release.test.mjs
+      - run: pnpm db:apply-release-schema --initialize-empty
+      - run: SEED_DEMO_DATA=1 pnpm db:seed
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: |
+          node tests/fixtures/scanner.mjs &
+          pnpm start > server.log 2>&1 &
+          curl --fail --retry 20 --retry-delay 2 --retry-connrefused http://localhost:3000/api/health
+          pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-check-failures
+          path: |
+            test-results/
+            server.log

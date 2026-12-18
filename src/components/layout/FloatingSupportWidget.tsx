@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { TECH_SUPPORT_CONTACTS } from "@/lib/constants";
-import { MessageSquare, Phone, X, Headphones, Sparkles } from "lucide-react";
+import { MessageSquare, Phone, X, Headphones } from "lucide-react";
 
 interface FloatingSupportWidgetProps {
   locale: string;
@@ -13,11 +13,12 @@ export const FloatingSupportWidget: React.FC<FloatingSupportWidgetProps> = ({ lo
   const isAr = locale === "ar";
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 end-4 md:end-6 z-40">
+    <div className="mx-auto mb-24 w-full max-w-7xl px-4 md:fixed md:bottom-6 md:end-6 md:z-40 md:mb-0 md:w-auto md:px-0">
       {/* Popover Card */}
       {isOpen && (
         <div
-          role="dialog"
+          id="support-contacts"
+          role="region"
           aria-label={isAr ? "الدعم الفني والمساعدة" : "Technical Support"}
           className="mb-3 w-80 max-w-[calc(100vw-2rem)] rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xl shadow-slate-900/15 backdrop-blur-md animate-in fade-in slide-in-from-bottom-4 duration-200"
         >
@@ -38,7 +39,10 @@ export const FloatingSupportWidget: React.FC<FloatingSupportWidgetProps> = ({ lo
             </div>
             <button
               type="button"
-              onClick={() => setIsOpen(false)}
+              onClick={() => {
+                setIsOpen(false);
+                document.getElementById("support-toggle")?.focus();
+              }}
               className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
               aria-label={isAr ? "إغلاق" : "Close"}
             >
@@ -48,7 +52,7 @@ export const FloatingSupportWidget: React.FC<FloatingSupportWidgetProps> = ({ lo
 
           {/* Numbers list */}
           <div className="mt-3.5 space-y-2.5">
-            {TECH_SUPPORT_CONTACTS.map((item, idx) => (
+            {TECH_SUPPORT_CONTACTS.map((item) => (
               <div
                 key={item.phone}
                 className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 text-start hover:border-brand-teal-200 transition-colors"
@@ -83,20 +87,16 @@ export const FloatingSupportWidget: React.FC<FloatingSupportWidgetProps> = ({ lo
             ))}
           </div>
 
-          <div className="mt-3 text-center">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-              <Sparkles className="h-3 w-3" />
-              {isAr ? "متاح على مدار الساعة للمساعدة" : "Available 24/7 for assistance"}
-            </span>
-          </div>
         </div>
       )}
 
       {/* Main Floating Trigger Button */}
       <button
         type="button"
+        id="support-toggle"
         onClick={() => setIsOpen(!isOpen)}
-        aria-label={isAr ? "فتح الدعم الفني" : "Open Technical Support"}
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? "support-contacts" : undefined}
         className={`group flex items-center gap-2.5 rounded-full px-4 py-3 text-white shadow-xl shadow-brand-teal-900/20 transition-all duration-300 active:scale-95 ${
           isOpen
             ? "bg-slate-800 hover:bg-slate-900"

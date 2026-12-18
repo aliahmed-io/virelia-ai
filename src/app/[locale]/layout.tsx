@@ -1,6 +1,8 @@
 import React from "react";
 import type { Metadata, Viewport } from "next";
-import { Cairo, Plus_Jakarta_Sans, Tajawal } from "next/font/google";
+import "@fontsource-variable/cairo";
+import "@fontsource-variable/plus-jakarta-sans";
+import "@fontsource/tajawal/400.css";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
@@ -10,8 +12,10 @@ import { Navbar } from "@/components/layout/Navbar";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 import { FloatingSupportWidget } from "@/components/layout/FloatingSupportWidget";
 import { ServiceWorkerRegister } from "@/components/pwa/ServiceWorkerRegister";
-import { PwaInstallPrompt } from "@/components/pwa/PwaInstallPrompt";
+import { PwaInstallProvider } from "@/components/pwa/PwaInstallPrompt";
 import { getCurrentUser } from "@/lib/auth";
+
+export const dynamic = "force-dynamic";
 
 export const viewport: Viewport = {
   themeColor: "#156570",
@@ -22,8 +26,9 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: "صحة الأسرة | Family Health (F.H)",
-  description: "شبكة الخصومات الطبية المعتمدة في مصر - رعاية شاملة لكل جيل",
+  description: "دليلك الشامل للخدمات الطبية | Medical directory and patient records",
   manifest: "/manifest.json",
+  icons: { icon: "/icon-192.png", apple: "/apple-touch-icon.png" },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -33,31 +38,6 @@ export const metadata: Metadata = {
     telephone: false,
   },
 };
-
-const cairo = Cairo({
-  subsets: ["arabic", "latin"],
-  variable: "--font-cairo",
-  weight: ["400", "500", "600", "700", "800", "900"],
-  display: "swap",
-});
-
-const tajawal = Tajawal({
-  subsets: ["arabic", "latin"],
-  variable: "--font-tajawal",
-  weight: ["400", "500", "700"],
-  display: "swap",
-});
-
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-sans",
-  weight: ["400", "500", "600", "700", "800"],
-  display: "swap",
-});
-
-export function generateStaticParams() {
-  return routing.locales.map((locale) => ({ locale }));
-}
 
 interface LocaleLayoutProps {
   children: React.ReactNode;
@@ -73,23 +53,22 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
 
   const messages = await getMessages();
   const currentUser = await getCurrentUser();
+  const navigationUser = currentUser && {
+    role: currentUser.role, fullNameAr: currentUser.fullNameAr, fullNameEn: currentUser.fullNameEn,
+  };
   const isAr = locale === "ar";
 
   return (
-    <html
-      lang={locale}
-      dir={isAr ? "rtl" : "ltr"}
-      className={`${cairo.variable} ${tajawal.variable} ${plusJakartaSans.variable}`}
-    >
+    <html lang={locale} dir={isAr ? "rtl" : "ltr"}>
       <body className={`min-h-screen flex flex-col ${isAr ? "font-cairo" : "font-sans"}`}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ServiceWorkerRegister />
-          <Navbar locale={locale} user={currentUser} />
-          <main className="app-content flex-1">{children}</main>
-
-          <MobileBottomNav locale={locale} user={currentUser} />
-          <FloatingSupportWidget locale={locale} />
-          <PwaInstallPrompt locale={locale} />
+          <PwaInstallProvider>
+            <Navbar locale={locale} user={navigationUser} />
+            <main className="app-content flex-1">{children}</main>
+            <MobileBottomNav locale={locale} user={navigationUser && { role: navigationUser.role }} />
+            <FloatingSupportWidget locale={locale} />
+          </PwaInstallProvider>
         </NextIntlClientProvider>
       </body>
     </html>

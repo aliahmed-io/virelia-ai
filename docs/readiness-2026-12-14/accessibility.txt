@@ -1,0 +1,14 @@
+en label-content-name-mismatch|serious|1|.group
+en/login label-content-name-mismatch|serious|1|.group page-has-heading-one|moderate|1|html
+en/directory label-content-name-mismatch|serious|1|.group
+en/download label-content-name-mismatch|serious|1|.group
+en/companies color-contrast|serious|1|.hover\:text-brand-teal-600 heading-order|moderate|1|h3 label-content-name-mismatch|serious|1|.group
+en/privacy label-content-name-mismatch|serious|1|.group
+en/providers/dr-tarek-el-banna label-content-name-mismatch|serious|1|.group
+ar 
+ar/login page-has-heading-one|moderate|1|html
+ar/directory 
+ar/download 
+ar/companies heading-order|moderate|1|h3
+ar/privacy 
+ar/providers/dr-tarek-el-banna 

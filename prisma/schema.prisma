@@ -10,11 +10,13 @@ datasource db {
 enum Role {
   ADMIN
   PATIENT
+  PROVIDER
 }
 
 model User {
   id            String         @id @default(cuid())
-  nationalId    String         @unique // الرقم القومي (Primary Login ID)
+  nationalId    String?        @unique // National ID for patient and administrator accounts
+  providerLoginName String?    @unique
   passwordHash  String                 // الباسورد
   fullNameAr    String
   fullNameEn    String?
@@ -23,11 +25,48 @@ model User {
   membershipNo  String         @unique // Unique card number for QR verification
   isActive      Boolean           @default(true)
   isDeceased    Boolean           @default(false) // حالة الوفاة
+  sessionVersion Int              @default(0)
+  adminMfaSecret String?
+  adminMfaLastStep Int?
+  providerId    String?
+  provider      Provider?      @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  recovery       PasswordRecovery?
   familyMembers FamilyMember[]
   bookings      BookingLog[]
   documents     PatientDocument[]
+  documentUpload PatientDocumentUpload?
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
+
+  @@index([providerId])
+}
+
+model AccountEvent {
+  id        String   @id @default(cuid())
+  actorId   String
+  subjectId String
+  kind      String
+  createdAt DateTime @default(now())
+
+  @@index([subjectId, createdAt])
+}
+
+model LoginAttempt {
+  key       String   @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model PasswordRecovery {
+  userId         String   @id
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash       String   @unique
+  sessionVersion Int
+  expiresAt      DateTime
+
+  @@index([expiresAt])
 }
 
 model PatientDocument {
@@ -40,8 +79,22 @@ model PatientDocument {
   fileName  String   // Original filename
   fileSize  Int      // Size in bytes
   fileUrl   String   // File path or URL
+  scannedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([userId, createdAt])
+}
+
+model PatientDocumentUpload {
+  userId     String   @id
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         String
+  offset     Int
+  totalBytes Int
+  bytes      Bytes
+  expiresAt  DateTime
+
+  @@index([expiresAt])
 }
 
 model FamilyMember {
@@ -94,6 +147,7 @@ model Provider {
   isFeatured       Boolean      @default(false)
   isActive         Boolean      @default(true)
   bookings         BookingLog[]
+  managers         User[]
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 }
@@ -113,6 +167,7 @@ model BookingLog {
 enum CompanyType {
   MEDICAL_EQUIPMENT   // شركات الأجهزة والمعدات الطبية
   PHARMACEUTICAL      // شركات ومخازن الأدوية
+  CHEMOTHERAPY_SUPPLY
   CHEMICAL_LAB_SUPPLY // مستلزمات طبية وكيماويات المعامل
 }
 

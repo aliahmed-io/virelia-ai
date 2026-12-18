@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
-  --font-cairo: 'Cairo', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
+  --font-cairo: 'Cairo Variable', system-ui, sans-serif;
   --font-tajawal: 'Tajawal', system-ui, sans-serif;
 }
 

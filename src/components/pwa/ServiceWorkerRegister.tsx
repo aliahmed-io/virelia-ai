@@ -4,16 +4,10 @@ import { useEffect } from "react";
 
 export const ServiceWorkerRegister = () => {
   useEffect(() => {
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker
-        .register("/sw.js")
-        .then(() => {
-          // SW registered successfully
-        })
-        .catch(() => {
-          // Registration ignored in dev
-        });
-    }
+    if (!window.isSecureContext || !("serviceWorker" in navigator)) return;
+    void navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {
+      // Installation remains optional on browsers that block service workers.
+    });
   }, []);
 
   return null;

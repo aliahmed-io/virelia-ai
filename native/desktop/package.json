@@ -1,0 +1,50 @@
+{
+  "name": "family-health-desktop",
+  "productName": "Family Health",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.cjs",
+  "author": "Family Health",
+  "description": "Family Health medical directory and patient records",
+  "desktopName": "family-health.desktop",
+  "scripts": {
+    "build": "node build.cjs"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.0"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "@electron/universal": "3.0.6",
+      "minimatch": "11.0.10"
+    }
+  },
+  "build": {
+    "appId": "eg.familyhealth.app",
+    "npmRebuild": false,
+    "files": [
+      "main.cjs",
+      "server.json",
+      "icon.png"
+    ],
+    "icon": "icon.png",
+    "artifactName": "Family-Health-${version}-${arch}.${ext}",
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "artifactName": "Family-Health-Setup-${arch}.exe"
+    },
+    "mac": {
+      "category": "public.app-category.healthcare-fitness",
+      "target": "dmg"
+    },
+    "linux": {
+      "category": "Utility",
+      "target": "AppImage",
+      "syncDesktopName": true
+    }
+  }
+}

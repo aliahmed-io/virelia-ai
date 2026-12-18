@@ -1,8 +1,10 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
-import { getCategories, getProviders, getAllUsers, getBookingLogs, getMedicalCompanies } from "@/lib/data";
+import { accountHome } from "@/lib/account-role";
+import { getCategories, getProviders, getAllUsers, getMedicalCompanies } from "@/lib/data";
 import { AdminDashboard } from "@/components/admin/AdminDashboard";
+import { AccountSettings } from "@/components/auth/AccountSettings";
 import { ShieldCheck } from "lucide-react";
 
 interface AdminPageProps {
@@ -14,14 +16,14 @@ export default async function AdminPage({ params }: AdminPageProps) {
   const isAr = locale === "ar";
 
   const session = await getCurrentUser();
-  if (!session || session.role !== "ADMIN") {
+  if (!session) {
     redirect(`/${locale}/login?redirect=/${locale}/admin`);
   }
+  if (session.role !== "ADMIN") redirect(accountHome(locale, session.role));
 
   const { topCategories, doctorSubSpecialties } = await getCategories();
   const providers = await getProviders({ onlyActive: false });
-  const users = await getAllUsers();
-  const bookings = await getBookingLogs();
+  const users = (await getAllUsers()).filter((user) => user.role === "PATIENT").map((user) => ({ ...user, passwordHash: "", documents: [] }));
   const companies = await getMedicalCompanies({ activeOnly: false });
 
   return (
@@ -38,8 +40,8 @@ export default async function AdminPage({ params }: AdminPageProps) {
           </h1>
           <p className="text-xs text-slate-500">
             {isAr
-              ? "إدارة شاملة لجميع مقدمي الخدمة، المستفيدين، نسب الخصومات، ومتابعة تحويلات الحجز عبر واتساب."
-              : "Full administrative control over providers, patient memberships, discounts, and WhatsApp logs."}
+              ? "إدارة دليل الأطباء والشركات وحسابات المرضى."
+              : "Manage doctor and company listings and patient accounts."}
           </p>
         </div>
 
@@ -49,10 +51,10 @@ export default async function AdminPage({ params }: AdminPageProps) {
           topCategories={topCategories}
           doctorSubSpecialties={doctorSubSpecialties}
           users={users}
-          bookings={bookings}
           companies={companies}
           locale={locale}
         />
+        <AccountSettings locale={locale} canClose={false} />
       </div>
     </div>
   );

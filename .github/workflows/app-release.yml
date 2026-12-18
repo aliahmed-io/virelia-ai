@@ -1,0 +1,136 @@
+name: Build app releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: Public Family Health HTTPS origin
+        required: true
+        type: string
+      version:
+        description: Release version (major.minor.patch)
+        required: true
+        type: string
+      build_number:
+        description: Increasing Android and iOS build number
+        required: true
+        type: string
+      direct_apk:
+        description: Also build an APK with the configured Android signing key
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  APP_SERVER_URL: ${{ inputs.server_url }}
+  APP_VERSION: ${{ inputs.version }}
+  APP_BUILD_NUMBER: ${{ inputs.build_number }}
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Verify shared release website
+        run: node native/check-release-origin.mjs
+
+  android:
+    needs: server
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Build signed Android packages
+        working-directory: native/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BUILD_DIRECT_APK: ${{ inputs.direct_apk }}
+        run: |
+          export ANDROID_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/family-health.XXXXXX")"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          bash ./gradlew bundleRelease lintDebug
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab
+          if [[ "$BUILD_DIRECT_APK" == "true" ]]; then
+            bash ./gradlew assembleRelease
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: family-health-android
+          if-no-files-found: error
+          path: |
+            native/android/app/build/outputs/bundle/release/*.aab
+            native/android/app/build/outputs/apk/release/*.apk
+
+  ios:
+    needs: server
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Compile iOS and iPadOS app
+        run: |
+          brew install xcodegen
+          node native/ios/prepare.mjs
+          xcodebuild -project native/ios/FamilyHealth.xcodeproj -scheme FamilyHealth -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
+  desktop:
+    needs: server
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: windows
+          - runner: macos-26
+            target: macos
+          - runner: ubuntu-latest
+            target: linux
+    runs-on: ${{ matrix.runner }}
+    environment: ${{ matrix.target }}-release
+    defaults:
+      run:
+        working-directory: native/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: native/desktop/package-lock.json
+      - run: npm ci
+      - name: Build desktop installer
+        env:
+          REQUIRE_DESKTOP_SIGNING: ${{ matrix.target != 'linux' && '1' || '0' }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: family-health-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            dist/desktop/${{ matrix.target }}/*.exe
+            dist/desktop/${{ matrix.target }}/*.dmg
+            dist/desktop/${{ matrix.target }}/*.AppImage

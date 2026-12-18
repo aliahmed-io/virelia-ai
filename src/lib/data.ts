@@ -47,10 +47,12 @@ const runtimeCompanies: MedicalCompanyItem[] =
   (globalThis.__fh_runtimeCompanies = JSON.parse(JSON.stringify(INITIAL_MEDICAL_COMPANIES)));
 
 // Circuit breaker for database availability to prevent connection hang
+const isProduction = process.env.NODE_ENV === "production";
 let isDbOnline: boolean | null = null;
 let lastDbCheck = 0;
 
 async function isDatabaseReachable(): Promise<boolean> {
+  if (isProduction) return true;
   const now = Date.now();
   if (isDbOnline === false && now - lastDbCheck < 30000) {
     return false;
@@ -88,7 +90,7 @@ export async function getCategories(): Promise<{
         include: { children: true },
       });
 
-      if (categories.length > 0) {
+      if (isProduction || categories.length > 0) {
         const topCategories: CategoryItem[] = categories
           .filter((c) => !c.parentId)
           .map((c) => ({
@@ -115,8 +117,8 @@ export async function getCategories(): Promise<{
 
         return { topCategories, doctorSubSpecialties };
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -149,7 +151,7 @@ export async function getProviders(filters?: {
         orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
       });
 
-      if (providers.length > 0) {
+      if (isProduction || providers.length > 0) {
         let mapped: ProviderItem[] = providers.map((p) => {
           return {
             id: p.id,
@@ -215,8 +217,8 @@ export async function getProviders(filters?: {
 
         return mapped;
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -264,7 +266,7 @@ export async function getProviderBySlug(slug: string): Promise<ProviderItem | nu
   if (await isDatabaseReachable()) {
     try {
       const p = await prisma.provider.findUnique({
-        where: { slug },
+        where: { slug, isActive: true },
         include: { category: { include: { parent: true } } },
       });
 
@@ -298,12 +300,13 @@ export async function getProviderBySlug(slug: string): Promise<ProviderItem | nu
           isActive: p.isActive,
         };
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
-  const found = runtimeProviders.find((p) => p.slug === slug);
+  if (isProduction || isDbOnline === true) return null;
+  const found = runtimeProviders.find((p) => p.slug === slug && p.isActive);
   return found ?? null;
 }
 
@@ -315,13 +318,13 @@ export async function getUserByNationalId(nationalId: string): Promise<UserItem 
     try {
       const u = await prisma.user.findUnique({
         where: { nationalId },
-        include: { familyMembers: true, documents: true },
+        include: { familyMembers: true },
       });
 
       if (u) {
         return {
           id: u.id,
-          nationalId: u.nationalId,
+          nationalId: u.nationalId ?? "",
           passwordHash: u.passwordHash,
           fullNameAr: u.fullNameAr,
           fullNameEn: u.fullNameEn ?? "",
@@ -329,6 +332,7 @@ export async function getUserByNationalId(nationalId: string): Promise<UserItem 
           role: u.role,
           membershipNo: u.membershipNo,
           isActive: u.isActive,
+          isDeceased: u.isDeceased,
           familyMembers: u.familyMembers.map((f) => ({
             id: f.id,
             parentUserId: f.parentUserId,
@@ -339,24 +343,16 @@ export async function getUserByNationalId(nationalId: string): Promise<UserItem 
             relationEn: f.relationEn,
             createdAt: f.createdAt.toISOString(),
           })),
-          documents: u.documents.map((d) => ({
-            id: d.id,
-            userId: d.userId,
-            title: d.title,
-            category: d.category as PatientDocumentItem["category"],
-            fileType: d.fileType as PatientDocumentItem["fileType"],
-            fileName: d.fileName,
-            fileSize: d.fileSize,
-            fileUrl: d.fileUrl,
-            createdAt: d.createdAt.toISOString(),
-          })),
+          documents: [],
         };
       }
-    } catch {
-      // Fallback
+      return null;
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
+  if (isProduction) return null;
   const found = runtimeUsers.find((u) => u.nationalId === nationalId);
   return found ?? null;
 }
@@ -375,7 +371,7 @@ export async function getUserByMembershipNo(membershipNo: string): Promise<UserI
       if (u) {
         return {
           id: u.id,
-          nationalId: u.nationalId,
+          nationalId: u.nationalId ?? "",
           passwordHash: u.passwordHash,
           fullNameAr: u.fullNameAr,
           fullNameEn: u.fullNameEn ?? "",
@@ -393,7 +389,7 @@ export async function getUserByMembershipNo(membershipNo: string): Promise<UserI
             relationEn: f.relationEn,
             createdAt: f.createdAt.toISOString(),
           })),
-          documents: u.documents.map((d) => ({
+          documents: (u.documents ?? []).map((d) => ({
             id: d.id,
             userId: d.userId,
             title: d.title,
@@ -406,11 +402,12 @@ export async function getUserByMembershipNo(membershipNo: string): Promise<UserI
           })),
         };
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
+  if (isProduction) return null;
   const found = runtimeUsers.find((u) => u.membershipNo === membershipNo);
   return found ?? null;
 }
@@ -449,8 +446,8 @@ export async function addFamilyMember(data: {
         relationEn: created.relationEn,
         createdAt: created.createdAt.toISOString(),
       };
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -476,17 +473,18 @@ export async function addFamilyMember(data: {
 /**
  * Remove a family member
  */
-export async function deleteFamilyMember(id: string): Promise<boolean> {
+export async function deleteFamilyMember(id: string, parentUserId?: string): Promise<boolean> {
   if (await isDatabaseReachable()) {
     try {
-      await prisma.familyMember.delete({ where: { id } });
-      return true;
-    } catch {
-      // Fallback
+      const result = await prisma.familyMember.deleteMany({ where: { id, parentUserId } });
+      return result.count === 1;
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
   for (const user of runtimeUsers) {
+    if (parentUserId && user.id !== parentUserId) continue;
     const idx = user.familyMembers.findIndex((m) => m.id === id);
     if (idx !== -1) {
       user.familyMembers.splice(idx, 1);
@@ -494,7 +492,7 @@ export async function deleteFamilyMember(id: string): Promise<boolean> {
     }
   }
 
-  return true;
+  return false;
 }
 
 /**
@@ -531,8 +529,8 @@ export async function recordBookingLog(data: {
         nationalId: log.nationalId,
         createdAt: log.createdAt.toISOString(),
       };
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -564,7 +562,7 @@ export async function getBookingLogs(): Promise<BookingLogItem[]> {
         include: { provider: true },
       });
 
-      if (logs.length > 0) {
+      if (isProduction || logs.length > 0) {
         return logs.map((l) => ({
           id: l.id,
           providerId: l.providerId,
@@ -577,8 +575,8 @@ export async function getBookingLogs(): Promise<BookingLogItem[]> {
           createdAt: l.createdAt.toISOString(),
         }));
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -592,14 +590,14 @@ export async function getAllUsers(): Promise<UserItem[]> {
   if (await isDatabaseReachable()) {
     try {
       const users = await prisma.user.findMany({
-        include: { familyMembers: true, documents: true },
+        include: { familyMembers: true, documents: false },
         orderBy: { createdAt: "desc" },
       });
 
-      if (users.length > 0) {
+      if (isProduction || users.length > 0) {
         return users.map((u) => ({
           id: u.id,
-          nationalId: u.nationalId,
+          nationalId: u.nationalId ?? "",
           passwordHash: u.passwordHash,
           fullNameAr: u.fullNameAr,
           fullNameEn: u.fullNameEn ?? "",
@@ -607,6 +605,7 @@ export async function getAllUsers(): Promise<UserItem[]> {
           role: u.role,
           membershipNo: u.membershipNo,
           isActive: u.isActive,
+          isDeceased: u.isDeceased,
           familyMembers: u.familyMembers.map((f) => ({
             id: f.id,
             parentUserId: f.parentUserId,
@@ -617,21 +616,11 @@ export async function getAllUsers(): Promise<UserItem[]> {
             relationEn: f.relationEn,
             createdAt: f.createdAt.toISOString(),
           })),
-          documents: u.documents.map((d) => ({
-            id: d.id,
-            userId: d.userId,
-            title: d.title,
-            category: d.category as PatientDocumentItem["category"],
-            fileType: d.fileType as PatientDocumentItem["fileType"],
-            fileName: d.fileName,
-            fileSize: d.fileSize,
-            fileUrl: d.fileUrl,
-            createdAt: d.createdAt.toISOString(),
-          })),
+          documents: [],
         }));
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -671,6 +660,26 @@ export async function upsertProvider(provider: Partial<ProviderItem> & { nameAr:
     isActive: provider.isActive ?? true,
   };
 
+  if (await isDatabaseReachable()) {
+    const {
+      id, categorySlug, categoryNameAr, categoryNameEn, parentCategorySlug, ...providerData
+    } = formatted;
+    const data = {
+      ...providerData,
+      servicesJson: providerData.servicesJson.map((service) => ({ ...service })),
+      workingHoursAr: providerData.workingHoursAr ?? null,
+      workingHoursEn: providerData.workingHoursEn ?? null,
+    };
+    try {
+      const saved = provider.id
+        ? await prisma.provider.update({ where: { id: provider.id }, data })
+        : await prisma.provider.create({ data });
+      return { ...formatted, id: saved.id };
+    } catch (error) {
+      if (isProduction) throw error;
+    }
+  }
+
   if (existingIdx !== -1) {
     runtimeProviders[existingIdx] = formatted;
   } else {
@@ -684,6 +693,10 @@ export async function upsertProvider(provider: Partial<ProviderItem> & { nameAr:
  * Delete provider (Admin)
  */
 export async function deleteProvider(id: string): Promise<boolean> {
+  if (await isDatabaseReachable()) {
+    const result = await prisma.provider.deleteMany({ where: { id } });
+    if (isProduction || result.count === 1) return result.count === 1;
+  }
   const idx = runtimeProviders.findIndex((p) => p.id === id);
   if (idx !== -1) {
     runtimeProviders.splice(idx, 1);
@@ -692,125 +705,9 @@ export async function deleteProvider(id: string): Promise<boolean> {
   return false;
 }
 
-/**
- * Fetch patient documents
- */
-export async function getPatientDocuments(userId: string): Promise<PatientDocumentItem[]> {
-  if (await isDatabaseReachable()) {
-    try {
-      const docs = await prisma.patientDocument.findMany({
-        where: { userId },
-        orderBy: { createdAt: "desc" },
-      });
-      if (docs.length > 0) {
-        return docs.map((d) => ({
-          id: d.id,
-          userId: d.userId,
-          title: d.title,
-          category: d.category as PatientDocumentItem["category"],
-          fileType: d.fileType as PatientDocumentItem["fileType"],
-          fileName: d.fileName,
-          fileSize: d.fileSize,
-          fileUrl: d.fileUrl,
-          createdAt: d.createdAt.toISOString(),
-        }));
-      }
-    } catch {
-      // Fallback
-    }
-  }
-
-  const user = runtimeUsers.find((u) => u.id === userId || u.nationalId === userId);
-  return user?.documents ?? [];
-}
-
-/**
- * Add a patient document (Images, Word, PDF)
- */
-export async function addPatientDocument(data: {
-  userId: string;
-  title: string;
-  category: PatientDocumentItem["category"];
-  fileType: PatientDocumentItem["fileType"];
-  fileName: string;
-  fileSize: number;
-  fileUrl: string;
-}): Promise<PatientDocumentItem> {
-  if (await isDatabaseReachable()) {
-    try {
-      const created = await prisma.patientDocument.create({
-        data: {
-          userId: data.userId,
-          title: data.title,
-          category: data.category,
-          fileType: data.fileType,
-          fileName: data.fileName,
-          fileSize: data.fileSize,
-          fileUrl: data.fileUrl,
-        },
-      });
-
-      return {
-        id: created.id,
-        userId: created.userId,
-        title: created.title,
-        category: created.category as PatientDocumentItem["category"],
-        fileType: created.fileType as PatientDocumentItem["fileType"],
-        fileName: created.fileName,
-        fileSize: created.fileSize,
-        fileUrl: created.fileUrl,
-        createdAt: created.createdAt.toISOString(),
-      };
-    } catch {
-      // Fallback
-    }
-  }
-
-  const newDoc: PatientDocumentItem = {
-    id: `doc-${Date.now()}`,
-    userId: data.userId,
-    title: data.title,
-    category: data.category,
-    fileType: data.fileType,
-    fileName: data.fileName,
-    fileSize: data.fileSize,
-    fileUrl: data.fileUrl,
-    createdAt: new Date().toISOString(),
-  };
-
-  const user = runtimeUsers.find((u) => u.id === data.userId || u.nationalId === data.userId);
-  if (user) {
-    if (!user.documents) user.documents = [];
-    user.documents.unshift(newDoc);
-  }
-
-  return newDoc;
-}
-
-/**
- * Delete a patient document
- */
-export async function deletePatientDocument(id: string): Promise<boolean> {
-  if (await isDatabaseReachable()) {
-    try {
-      await prisma.patientDocument.delete({ where: { id } });
-      return true;
-    } catch {
-      // Fallback
-    }
-  }
-
-  for (const user of runtimeUsers) {
-    if (user.documents) {
-      const idx = user.documents.findIndex((d) => d.id === id);
-      if (idx !== -1) {
-        user.documents.splice(idx, 1);
-        return true;
-      }
-    }
-  }
-
-  return true;
+export async function deletePatientDocument(id: string, userId: string): Promise<boolean> {
+  const result = await prisma.patientDocument.deleteMany({ where: { id, userId } });
+  return result.count === 1;
 }
 
 /**
@@ -825,87 +722,57 @@ export async function createPatientUser(data: {
 }): Promise<UserItem> {
   const membershipNo = `FH-2025-${Math.floor(100000 + Math.random() * 900000)}`;
 
-  if (await isDatabaseReachable()) {
-    try {
-      const created = await prisma.user.create({
-        data: {
-          nationalId: data.nationalId,
-          passwordHash: data.passwordHash,
-          fullNameAr: data.fullNameAr,
-          fullNameEn: data.fullNameEn ?? null,
-          phone: data.phone,
-          role: "PATIENT",
-          membershipNo,
-          isActive: true,
-        },
-        include: { familyMembers: true, documents: true },
-      });
-
-      return {
-        id: created.id,
-        nationalId: created.nationalId,
-        passwordHash: created.passwordHash,
-        fullNameAr: created.fullNameAr,
-        fullNameEn: created.fullNameEn ?? "",
-        phone: created.phone,
-        role: created.role,
-        membershipNo: created.membershipNo,
-        isActive: created.isActive,
-        familyMembers: [],
-        documents: [],
-      };
-    } catch {
-      // Fallback
-    }
-  }
-
-  const newUser: UserItem = {
-    id: `usr-${Date.now()}`,
+  const created = await prisma.user.create({
+    data: {
+      nationalId: data.nationalId,
+      passwordHash: data.passwordHash,
+      fullNameAr: data.fullNameAr,
+      fullNameEn: data.fullNameEn ?? null,
+      phone: data.phone,
+      role: "PATIENT",
+      membershipNo,
+      isActive: true,
+    },
+  });
+  return {
+    id: created.id,
     nationalId: data.nationalId,
-    passwordHash: data.passwordHash,
-    fullNameAr: data.fullNameAr,
-    fullNameEn: data.fullNameEn ?? data.fullNameAr,
-    phone: data.phone,
-    role: "PATIENT",
-    membershipNo,
-    isActive: true,
+    passwordHash: created.passwordHash,
+    fullNameAr: created.fullNameAr,
+    fullNameEn: created.fullNameEn ?? "",
+    phone: created.phone,
+    role: created.role,
+    membershipNo: created.membershipNo,
+    isActive: created.isActive,
     familyMembers: [],
     documents: [],
   };
-
-  runtimeUsers.unshift(newUser);
-  return newUser;
 }
+
 
 /**
  * Toggle user active status (Admin)
  */
-export async function toggleUserActive(userId: string): Promise<boolean> {
-  const target = runtimeUsers.find((u) => u.id === userId || u.nationalId === userId);
-  const newStatus = target ? !target.isActive : true;
-
-  if (await isDatabaseReachable()) {
-    try {
-      const user = await prisma.user.findFirst({
-        where: { OR: [{ id: userId }, { nationalId: userId }] },
+export async function toggleUserActive(userId: string, actorId: string): Promise<boolean> {
+  return prisma.$transaction(async (transaction) => {
+    const patient = await transaction.user.findFirst({
+      where: { id: userId, role: "PATIENT", isDeceased: false },
+      select: { isActive: true },
+    });
+    if (!patient) return false;
+    const result = await transaction.user.updateMany({
+      where: { id: userId, role: "PATIENT", isDeceased: false, isActive: patient.isActive },
+      data: { isActive: !patient.isActive, sessionVersion: { increment: 1 } },
+    });
+    if (result.count === 1) {
+      await transaction.accountEvent.create({
+        data: { actorId, subjectId: userId, kind: patient.isActive ? "ACCOUNT_SUSPENDED" : "ACCOUNT_REACTIVATED" },
       });
-      if (user) {
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { isActive: !user.isActive },
-        });
-        return !user.isActive;
-      }
-    } catch {
-      // Fallback
     }
-  }
-
-  if (target) {
-    target.isActive = newStatus;
-  }
-  return newStatus;
+    return result.count === 1;
+  });
 }
+
 
 /**
  * Toggle provider active status (Admin)
@@ -926,8 +793,9 @@ export async function toggleProviderActive(providerId: string): Promise<boolean>
         });
         return !prov.isActive;
       }
-    } catch {
-      // Fallback
+      if (isProduction) throw new Error("Provider not found");
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -970,8 +838,8 @@ export async function createCategory(data: {
         parentId: cat.parentId,
         sortOrder: cat.sortOrder,
       };
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -1060,8 +928,8 @@ export async function getMedicalCompanies(filter?: {
           inStock: p.inStock,
         })),
       }));
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -1092,7 +960,7 @@ export async function getMedicalCompanyBySlug(slug: string): Promise<MedicalComp
   if (await isDatabaseReachable()) {
     try {
       const c = await prisma.medicalCompany.findUnique({
-        where: { slug },
+        where: { slug, isActive: true },
         include: { products: true },
       });
       if (c) {
@@ -1133,12 +1001,12 @@ export async function getMedicalCompanyBySlug(slug: string): Promise<MedicalComp
           })),
         };
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
-  return runtimeCompanies.find((c) => c.slug === slug) ?? null;
+  return isProduction || isDbOnline === true ? null : runtimeCompanies.find((c) => c.slug === slug && c.isActive) ?? null;
 }
 
 /**
@@ -1155,8 +1023,8 @@ export async function toggleMedicalCompanyActive(id: string): Promise<boolean> {
         });
         return updated.isActive;
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -1176,8 +1044,8 @@ export async function deleteMedicalCompany(id: string): Promise<boolean> {
     try {
       await prisma.medicalCompany.delete({ where: { id } });
       return true;
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -1210,6 +1078,7 @@ export async function createMedicalCompany(data: {
   const typeMap: Record<CompanyType, { ar: string; en: string }> = {
     MEDICAL_EQUIPMENT: { ar: "أجهزة ومعدات طبية", en: "Medical Equipment" },
     PHARMACEUTICAL: { ar: "شركات ومخازن أدوية", en: "Pharmaceuticals" },
+    CHEMOTHERAPY_SUPPLY: { ar: "مستلزمات العلاج الكيماوي", en: "Chemotherapy supplies" },
     CHEMICAL_LAB_SUPPLY: { ar: "مستلزمات وكيماويات معامل", en: "Chemical & Lab Supplies" },
   };
 
@@ -1267,8 +1136,8 @@ export async function createMedicalCompany(data: {
         ...newCompany,
         id: created.id,
       };
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (isProduction) throw error;
     }
   }
 
@@ -1280,95 +1149,33 @@ export async function createMedicalCompany(data: {
  * Toggle patient deceased status (حالة الوفاة) - Admin only
  * If deceased, the card is immediately suspended, and cannot be used at receptions or logged into.
  */
-export async function togglePatientDeceased(userId: string): Promise<UserItem | null> {
-  if (await isDatabaseReachable()) {
-    try {
-      const user = await prisma.user.findUnique({ where: { id: userId } });
-      if (user) {
-        const newDeceased = !user.isDeceased;
-        const updated = await prisma.user.update({
-          where: { id: userId },
-          data: {
-            isDeceased: newDeceased,
-            isActive: newDeceased ? false : true, // automatically deactivate if deceased
-          },
-          include: {
-            familyMembers: true,
-            documents: true,
-          },
-        });
-
-        return {
-          id: updated.id,
-          nationalId: updated.nationalId,
-          passwordHash: updated.passwordHash,
-          fullNameAr: updated.fullNameAr,
-          fullNameEn: updated.fullNameEn || "",
-          phone: updated.phone,
-          role: updated.role as "ADMIN" | "PATIENT",
-          membershipNo: updated.membershipNo,
-          isActive: updated.isActive,
-          isDeceased: updated.isDeceased,
-          familyMembers: updated.familyMembers.map((fm) => ({
-            id: fm.id,
-            parentUserId: fm.parentUserId,
-            fullNameAr: fm.fullNameAr,
-            fullNameEn: fm.fullNameEn || "",
-            nationalId: fm.nationalId,
-            relationAr: fm.relationAr,
-            relationEn: fm.relationEn,
-            createdAt: fm.createdAt.toISOString(),
-          })),
-          documents: updated.documents.map((d) => ({
-            id: d.id,
-            userId: d.userId,
-            title: d.title,
-            category: d.category as any,
-            fileType: d.fileType as any,
-            fileName: d.fileName,
-            fileSize: d.fileSize,
-            fileUrl: d.fileUrl,
-            createdAt: d.createdAt.toISOString(),
-          })),
-        };
-      }
-    } catch {
-      // Fallback
+export async function togglePatientDeceased(userId: string, actorId: string): Promise<boolean> {
+  return prisma.$transaction(async (transaction) => {
+    const patient = await transaction.user.findFirst({ where: { id: userId, role: "PATIENT" } });
+    if (!patient) return false;
+    const result = await transaction.user.updateMany({
+      where: { id: userId, role: "PATIENT", isDeceased: patient.isDeceased },
+      data: { isDeceased: !patient.isDeceased, isActive: false, sessionVersion: { increment: 1 } },
+    });
+    if (result.count === 1) {
+      await transaction.accountEvent.create({
+        data: { actorId, subjectId: userId, kind: patient.isDeceased ? "DECEASED_STATUS_CLEARED" : "DECEASED_STATUS_SET" },
+      });
     }
-  }
-
-  const u = runtimeUsers.find((user) => user.id === userId);
-  if (u) {
-    u.isDeceased = !u.isDeceased;
-    if (u.isDeceased) {
-      u.isActive = false; // suspend card
-    } else {
-      u.isActive = true;
-    }
-    return u;
-  }
-  return null;
+    return result.count === 1;
+  });
 }
 
-/**
- * Delete patient user completely (حذف الحساب) - Admin only
- */
-export async function deletePatientUser(userId: string): Promise<boolean> {
-  if (await isDatabaseReachable()) {
-    try {
-      await prisma.user.delete({ where: { id: userId } });
-      return true;
-    } catch {
-      // Fallback
-    }
-  }
-
-  const idx = runtimeUsers.findIndex((u) => u.id === userId);
-  if (idx !== -1) {
-    runtimeUsers.splice(idx, 1);
+export async function deletePatientUser(userId: string, actorId: string): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const target = await tx.user.updateMany({
+      where: { id: userId, role: "PATIENT", isDeceased: true },
+      data: { sessionVersion: { increment: 1 } },
+    });
+    if (!target.count) return false;
+    await tx.bookingLog.deleteMany({ where: { userId } });
+    await tx.user.delete({ where: { id: userId } });
+    await tx.accountEvent.create({ data: { actorId, subjectId: userId, kind: "ACCOUNT_CLOSED_BY_ADMIN" } });
     return true;
-  }
-  return false;
+  });
 }
-
-
