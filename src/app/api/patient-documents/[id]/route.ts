@@ -1,6 +1,7 @@
 import { getCurrentUser } from "@/lib/auth";
 import { documentFormat } from "@/lib/document-files";
 import { prisma } from "@/lib/prisma";
+import { patientDocumentObjectPath, readPatientDocumentObject } from "@/lib/patient-document-objects";
 
 const privateHeaders = { "Cache-Control": "private, no-store" };
 
@@ -16,23 +17,32 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (!document) return new Response(null, { status: 404, headers: privateHeaders });
 
   const format = documentFormat(document.fileName);
-  const payload = /^data:[^,;]+;base64,([A-Za-z0-9+/=]+)$/.exec(document.fileUrl)?.[1];
-  if (!payload || !format) return new Response(null, { status: 415, headers: privateHeaders });
+  if (!format) return new Response(null, { status: 415, headers: privateHeaders });
+  const objectPath = patientDocumentObjectPath(document.fileUrl);
+  let stream: ReadableStream<Uint8Array> | null;
+  if (objectPath) {
+    try {
+      stream = await readPatientDocumentObject(objectPath);
+    } catch {
+      return new Response(null, { status: 503, headers: privateHeaders });
+    }
+    if (!stream) return new Response(null, { status: 404, headers: privateHeaders });
+  } else {
+    const payload = /^data:[^,;]+;base64,([A-Za-z0-9+/=]+)$/.exec(document.fileUrl)?.[1];
+    if (!payload) return new Response(null, { status: 415, headers: privateHeaders });
+    const bytes = Buffer.from(payload, "base64");
+    stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    });
+  }
 
   const inline = format.fileType === "IMAGE" && new URL(request.url).searchParams.get("preview") === "1";
   const name = encodeURIComponent(document.fileName).replace(/[!'()*]/g, (character) =>
     "%" + character.charCodeAt(0).toString(16).toUpperCase(),
   );
-  const bytes = Buffer.from(payload, "base64");
-  let offset = 0;
-  const stream = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      const end = Math.min(bytes.length, offset + 64 * 1024);
-      if (end > offset) controller.enqueue(bytes.subarray(offset, end));
-      offset = end;
-      if (offset === bytes.length) controller.close();
-    },
-  });
   return new Response(stream, {
     headers: {
       ...privateHeaders,

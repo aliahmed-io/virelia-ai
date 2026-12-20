@@ -1,9 +1,8 @@
 "use server";
 
 import { getCurrentUser } from "@/lib/auth";
-import { deletePatientDocument } from "@/lib/data";
 import { DOCUMENT_CHUNK_BYTES, DOCUMENT_MAX_BYTES, documentFormat, type PatientDocumentSummary } from "@/lib/document-files";
-import { DocumentStorageError, savePatientDocumentPart } from "@/lib/patient-documents";
+import { deletePatientDocument, DocumentStorageError, savePatientDocumentPart } from "@/lib/patient-documents";
 import { revalidatePath } from "next/cache";
 
 export interface DocumentActionResult {

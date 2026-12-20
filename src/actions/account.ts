@@ -1,5 +1,7 @@
 "use server";
 
+import { deletePatientDocumentObjectsForAccount } from "@/lib/patient-documents";
+
 import bcrypt from "bcryptjs";
 import { createHash } from "node:crypto";
 import { redirect } from "next/navigation";
@@ -89,6 +91,7 @@ export async function manageAccount(locale: string, _state: string | null, form:
       });
       if (changed.count !== 1) throw new Error("Account changed");
       if (operation === "close") {
+        await deletePatientDocumentObjectsForAccount(tx, session.userId);
         // Older booking rows may contain a copy of the patient's identity.
         await tx.bookingLog.deleteMany({ where: { userId: session.userId } });
         await tx.user.delete({ where: { id: session.userId } });

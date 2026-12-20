@@ -26,6 +26,7 @@ import {
   type DocumentActionResult,
 } from "@/actions/documents";
 import { DOCUMENT_CHUNK_BYTES, DOCUMENT_MAX_BYTES, DOCUMENT_QUOTA_BYTES, type PatientDocumentSummary } from "@/lib/document-files";
+import { canCompressDocumentImage, compressDocumentImage } from "@/lib/compress-document-image";
 
 interface PatientDocumentsManagerProps {
   documents: PatientDocumentSummary[];
@@ -40,6 +41,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
   const isAr = locale === "ar";
   const [isUploading, setIsUploading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [keepOriginal, setKeepOriginal] = useState(false);
   const [titleInput, setTitleInput] = useState("");
   const [categoryInput, setCategoryInput] = useState<string>("prescription");
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>("all");
@@ -56,9 +58,19 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
 
   const [state, formAction, isPending] = useActionState<DocumentActionResult | null, FormData>(
     async (_previous, formData) => {
-      const file = formData.get("file");
-      if (!(file instanceof File) || file.size === 0) {
+      const original = selectedFile;
+      if (!(original instanceof File) || original.size === 0) {
         return { error: isAr ? "يرجى اختيار ملف لرفعه" : "Please select a file to upload" };
+      }
+      let file = original;
+      if (formData.get("category") !== "radiology" && formData.get("compressPhoto") === "on" && canCompressDocumentImage(original)) {
+        try {
+          file = await compressDocumentImage(original);
+        } catch {
+          return { error: isAr
+            ? "تعذر ضغط الصورة. اختر الاحتفاظ بالصورة الأصلية أو جرّب صورة أخرى."
+            : "Could not compress this photo. Choose to keep the original or try another photo." };
+        }
       }
       if (file.size > DOCUMENT_MAX_BYTES) {
         return { error: isAr ? "حجم الملف يتجاوز 10 ميجابايت" : "File size exceeds 10 MB" };
@@ -134,9 +146,10 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
   const storagePercentage = Math.min(100, Math.round((totalBytesUsed / storageCapacityBytes) * 100));
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setSelectedFile(file);
+    setKeepOriginal(false);
+    const file = e.target.files?.[0] ?? null;
+    setSelectedFile(file);
+    if (file) {
       if (!titleInput) {
         const rawName = file.name.substring(0, file.name.lastIndexOf(".")) || file.name;
         setTitleInput(rawName.replace(/[-_]/g, " "));
@@ -320,7 +333,7 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
               <input
                 type="file"
                 name="file"
-                required
+                disabled={isPending}
                 accept="image/*,.pdf,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 onChange={handleFileChange}
                 className="absolute inset-0 h-full w-full opacity-0 cursor-pointer"
@@ -347,6 +360,21 @@ export const PatientDocumentsManager: React.FC<PatientDocumentsManagerProps> = (
               )}
             </div>
           </div>
+
+          {selectedFile && canCompressDocumentImage(selectedFile) && categoryInput !== "radiology" && (
+            <div className="space-y-1 text-start">
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={keepOriginal} onChange={(event) => setKeepOriginal(event.target.checked)} />
+                {isAr ? "الاحتفاظ بالصورة الأصلية" : "Keep the original photo"}
+              </label>
+              <input type="hidden" name="compressPhoto" value={keepOriginal ? "off" : "on"} />
+              <p className="text-xs text-slate-600">
+                {isAr
+                  ? "نضغط الصورة قبل الرفع لتقليل حجمها. اختر الأصلية إذا كانت التفاصيل مهمة."
+                  : "We compress the photo before uploading to reduce its size. Keep the original if fine details matter."}
+              </p>
+            </div>
+          )}
 
           {/* Form Actions */}
           <div className="flex items-center justify-end gap-3 pt-2">

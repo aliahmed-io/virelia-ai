@@ -218,7 +218,7 @@ test("staff can add a clinic and enroll a patient who can sign in with localized
 
     await page.getByRole("button", { name: "Create a patient account" }).click();
     await modal.getByLabel("Full Name (Arabic)").fill("مريض الاختبار");
-    const arabicId = patientId.replace(/\d/g, (digit) => "٠١٢٣٤٥٦٧٨٩"[Number(digit)]);
+    const arabicId = patientId.replace(/\d/g, (digit) => "٠١٢٣٤٥٦٧٨٩".charAt(Number(digit)));
     await modal.getByLabel("National ID (14 Digits)", { exact: true }).fill(`${arabicId.slice(0, 7)} ${arabicId.slice(7)}`);
     await modal.getByLabel("Phone Number").fill("01012345678");
     await modal.getByLabel("Separate password").fill(patientPassword);
@@ -368,6 +368,7 @@ test("patient records validate uploads, enforce ownership, and revoke previous s
       patientIds.push(patient.id);
     }
     const [owner, visitor] = await Promise.all(patientIds.map((id) => db.user.findUniqueOrThrow({ where: { id } })));
+    if (!owner || !visitor) throw new Error("Expected two synthetic patients");
     await signIn(page, owner.nationalId, initialPassword);
     await second.goto(portalUrl);
     await signIn(second, visitor.nationalId, initialPassword);
@@ -382,7 +383,7 @@ test("patient records validate uploads, enforce ownership, and revoke previous s
     for (const [marker, message] of [
       ["INFECTED", "The file did not pass the security scan."],
       ["UNAVAILABLE", "File scanning is unavailable. Try again later."],
-    ]) {
+    ] as const) {
       await page.locator("[name=file]").setInputFiles({
         name: "test.pdf", mimeType: "application/pdf", buffer: Buffer.from(`%PDF-1.7\nFH-SCANNER-TEST-${marker}\n%%EOF`),
       });

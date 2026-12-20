@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { deletePatientDocumentObjectsForAccount } from "./patient-documents";
 import {
   INITIAL_CATEGORIES,
   INITIAL_DOCTOR_SUB_SPECIALTIES,
@@ -705,11 +706,6 @@ export async function deleteProvider(id: string): Promise<boolean> {
   return false;
 }
 
-export async function deletePatientDocument(id: string, userId: string): Promise<boolean> {
-  const result = await prisma.patientDocument.deleteMany({ where: { id, userId } });
-  return result.count === 1;
-}
-
 /**
  * Register a new patient account (Admin)
  */
@@ -1173,6 +1169,7 @@ export async function deletePatientUser(userId: string, actorId: string): Promis
       data: { sessionVersion: { increment: 1 } },
     });
     if (!target.count) return false;
+    await deletePatientDocumentObjectsForAccount(tx, userId);
     await tx.bookingLog.deleteMany({ where: { userId } });
     await tx.user.delete({ where: { id: userId } });
     await tx.accountEvent.create({ data: { actorId, subjectId: userId, kind: "ACCOUNT_CLOSED_BY_ADMIN" } });

@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { deletePatientDocument } from "../src/lib/data";
-import { savePatientDocumentPart } from "../src/lib/patient-documents";
+import { deletePatientDocument, savePatientDocumentPart } from "../src/lib/patient-documents";
 
 const { tx, remove, purge } = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(),
     $executeRaw: vi.fn(),
-    patientDocument: { create: vi.fn(), aggregate: vi.fn(), findFirst: vi.fn() },
+    patientDocument: { create: vi.fn(), aggregate: vi.fn(), findFirst: vi.fn(), delete: vi.fn() },
     patientDocumentUpload: { findUnique: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
   },
   remove: vi.fn(),
@@ -87,8 +86,9 @@ describe("Patient document storage", () => {
   });
 
   it("deletes only documents owned by the signed-in patient", async () => {
-    remove.mockResolvedValueOnce({ count: 0 });
+    tx.$queryRaw.mockResolvedValueOnce([]);
     expect(await deletePatientDocument("doc-1", "patient-2")).toBe(false);
-    expect(remove).toHaveBeenCalledWith({ where: { id: "doc-1", userId: "patient-2" } });
+    expect(tx.$queryRaw.mock.calls[0]?.slice(1)).toEqual(["doc-1", "patient-2"]);
+    expect(tx.patientDocument.delete).not.toHaveBeenCalled();
   });
 });

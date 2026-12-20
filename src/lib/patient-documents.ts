@@ -1,7 +1,9 @@
 import { Prisma } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import { prisma } from "./prisma";
 import { DOCUMENT_QUOTA_BYTES, matchesDocumentFormat, type PatientDocumentSummary } from "./document-files";
 import { scanDocument } from "./document-scanner";
+import { deletePatientDocumentObject, patientDocumentObjectPath, storePatientDocumentObject } from "./patient-document-objects";
 
 const summaryFields = {
   id: true, title: true, category: true, fileType: true,
@@ -26,6 +28,28 @@ export async function listPatientDocuments(userId: string) {
     orderBy: { createdAt: "desc" },
   });
   return rows.map(summarize);
+}
+
+export async function deletePatientDocument(id: string, userId: string) {
+  return prisma.$transaction(async (tx) => {
+    const [record] = await tx.$queryRaw<{ fileUrl: string }[]>`
+      SELECT "fileUrl" FROM "PatientDocument" WHERE id = ${id} AND "userId" = ${userId} FOR UPDATE
+    `;
+    if (!record) return false;
+    const pathname = patientDocumentObjectPath(record.fileUrl);
+    if (pathname) await deletePatientDocumentObject(pathname);
+    await tx.patientDocument.delete({ where: { id, userId } });
+    return true;
+  }, { timeout: 15000 });
+}
+
+export async function deletePatientDocumentObjectsForAccount(tx: Prisma.TransactionClient, userId: string) {
+  const documents = await tx.$queryRaw<{ fileUrl: string }[]>`
+    SELECT "fileUrl" FROM "PatientDocument" WHERE "userId" = ${userId} FOR UPDATE
+  `;
+  const paths = documents.map(({ fileUrl }) => patientDocumentObjectPath(fileUrl))
+    .filter((path): path is string => path !== null);
+  if (paths.length) await deletePatientDocumentObject(paths);
 }
 
 export class DocumentStorageError extends Error {
@@ -127,16 +151,19 @@ export async function savePatientDocumentPart(input: DocumentPart) {
       if (uploadId) await tx.patientDocumentUpload.deleteMany({ where: { userId, id: uploadId } });
       return { scanFailure: scan };
     }
+    const id = uploadId ?? randomUUID();
+    const fileUrl = process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN
+      ? await storePatientDocumentObject(`${userId}/${id}`, bytes, mimeType)
+      : `data:${mimeType};base64,${bytes.toString("base64")}`;
     const row = await tx.patientDocument.create({
       data: {
         ...metadata, userId, fileSize: totalBytes,
-        ...(uploadId && { id: uploadId }),
-        fileUrl: `data:${mimeType};base64,${bytes.toString("base64")}`,
+        id, fileUrl,
         scannedAt: new Date(),
       },
       select: summaryFields,
     });
     if (uploadId) await tx.patientDocumentUpload.deleteMany({ where: { userId, id: uploadId } });
     return { document: summarize(row) };
-  }, { timeout: 15000 });
+  }, { timeout: 30000 });
 }
